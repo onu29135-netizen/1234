@@ -12,9 +12,9 @@ const users = {};
 // ==========================================
 const mainMenu = Markup.keyboard([
   ['💰 Заработать', '📢 Рекламировать'],
-    ['🧾 Чеки', '👤 Мой кабинет'],
-      ['🔍 ОП (Проверка подписки)', '📊 Наши боты / Статистика'],
-        ['🔗 Полезные ссылки', 'ℹ️ Инструкция']
+    ['🛒 Магазин', '👤 Мой кабинет'],
+      ['🔍 ОП (Проверка подписки)', '📊 Статистика'],
+        ['ℹ️ Инструкция']
         ]).resize();
 
         bot.start((ctx) => {
@@ -31,72 +31,78 @@ const mainMenu = Markup.keyboard([
                         // ОБРАБОТКА ТЕКСТОВЫХ КНОПОК
                         // ==========================================
                         bot.hears('💰 Заработать', async (ctx) => {
-                          // Здесь будет логика выдачи заданий (пока заглушка)
-                            ctx.reply('Тут будут задания на подписку (в разработке).');
+                          ctx.reply('Тут будут задания на подписку (в разработке).');
+                          });
+
+                          bot.hears('📢 Рекламировать', async (ctx) => {
+                            ctx.reply('Тут ты сможешь создать свое задание для продвижения (в разработке).');
                             });
 
-                            bot.hears('📢 Рекламировать', async (ctx) => {
-                              // Здесь будет создание заданий и меню магазина
-                                ctx.reply(
-                                    `Выбери пакет баллов для покупки за Telegram Stars ⭐:`,
-                                        Markup.inlineKeyboard([
-                                              [Markup.button.callback('🪙 180 000 баллов = 100 ⭐', 'buy_180k')],
-                                                    [Markup.button.callback('🪙 450 000 баллов = 250 ⭐', 'buy_450k')],
-                                                          [Markup.button.callback('🪙 1 350 000 баллов = 750 ⭐', 'buy_1.35m')],
-                                                                [Markup.button.callback('🪙 2 700 000 баллов = 1499 ⭐', 'buy_2.7m')],
-                                                                      [Markup.button.callback('🪙 4 500 000 баллов = 2499 ⭐', 'buy_4.5m')],
-                                                                          ])
-                                                                            );
-                                                                            });
+                            // Перенесли магазин сюда
+                            bot.hears('🛒 Магазин', async (ctx) => {
+                              ctx.reply(
+                                  `Выбери пакет баллов для покупки за Telegram Stars ⭐:`,
+                                      Markup.inlineKeyboard([
+                                            [Markup.button.callback('🪙 180 000 баллов = 100 ⭐', 'buy_180k')],
+                                                  [Markup.button.callback('🪙 450 000 баллов = 250 ⭐', 'buy_450k')],
+                                                        [Markup.button.callback('🪙 1 350 000 баллов = 750 ⭐', 'buy_1.35m')],
+                                                              [Markup.button.callback('🪙 2 700 000 баллов = 1499 ⭐', 'buy_2.7m')],
+                                                                    [Markup.button.callback('🪙 4 500 000 баллов = 2499 ⭐', 'buy_4.5m')],
+                                                                        ])
+                                                                          );
+                                                                          });
 
-                                                                            bot.hears('👤 Мой кабинет', (ctx) => {
-                                                                              const userId = ctx.from.id;
-                                                                                const balance = users[userId] ? users[userId].points : 0;
-                                                                                  ctx.reply(`👤 Твой ID: ${userId}\n💳 Баланс: ${balance} баллов`);
+                                                                          bot.hears('👤 Мой кабинет', (ctx) => {
+                                                                            const userId = ctx.from.id;
+                                                                              const balance = users[userId] ? users[userId].points : 0;
+                                                                                ctx.reply(`👤 Твой ID: ${userId}\n💳 Баланс: ${balance.toLocaleString()} баллов`);
+                                                                                });
+
+                                                                                bot.hears('📊 Статистика', (ctx) => {
+                                                                                  ctx.reply('Статистика бота (в разработке).');
                                                                                   });
 
                                                                                   bot.hears('ℹ️ Инструкция', (ctx) => {
-                                                                                    ctx.reply('Этот бот помогает продвигать каналы и зарабатывать на подписках. Подробности скоро!');
+                                                                                    ctx.reply('Этот бот помогает продвигаться в Telegram. Подробности скоро!');
                                                                                     });
 
                                                                                     // ==========================================
-                                                                                    // МАГАЗИН (Обработка кнопок)
+                                                                                    // МАГАЗИН (Обработка кнопок оплаты)
                                                                                     // ==========================================
                                                                                     bot.action(/^buy_(.+)$/, async (ctx) => {
                                                                                       const pack = ctx.match[1];
                                                                                         let points = 0;
                                                                                           let stars = 0;
 
-                                                                                            // Расшифровываем пакет
-                                                                                              if (pack === '180k') { points = 180000; stars = 100; }
-                                                                                                if (pack === '450k') { points = 450000; stars = 250; }
-                                                                                                  if (pack === '1.35m') { points = 1350000; stars = 750; }
-                                                                                                    if (pack === '2.7m') { points = 2700000; stars = 1499; }
-                                                                                                      if (pack === '4.5m') { points = 4500000; stars = 2499; }
+                                                                                            if (pack === '180k') { points = 180000; stars = 100; }
+                                                                                              if (pack === '450k') { points = 450000; stars = 250; }
+                                                                                                if (pack === '1.35m') { points = 1350000; stars = 750; }
+                                                                                                  if (pack === '2.7m') { points = 2700000; stars = 1499; }
+                                                                                                    if (pack === '4.5m') { points = 4500000; stars = 2499; }
 
-                                                                                                        await ctx.replyWithInvoice({
-                                                                                                            title: `Пакет ${points.toLocaleString()} баллов`,
-                                                                                                                description: `Покупка баллов для продвижения`,
-                                                                                                                    payload: JSON.stringify({ userId: ctx.from.id, points: points }),
-                                                                                                                        provider_token: '', 
-                                                                                                                            currency: 'XTR',    
-                                                                                                                                prices: [{ label: `${points.toLocaleString()} баллов`, amount: stars }], 
-                                                                                                                                  });
-                                                                                                                                  });
+                                                                                                      await ctx.replyWithInvoice({
+                                                                                                          title: `Пакет ${points.toLocaleString()} баллов`,
+                                                                                                              description: `Покупка баллов для продвижения`,
+                                                                                                                  payload: JSON.stringify({ userId: ctx.from.id, points: points }),
+                                                                                                                      provider_token: '', 
+                                                                                                                          currency: 'XTR',    
+                                                                                                                              prices: [{ label: `${points.toLocaleString()} баллов`, amount: stars }], 
+                                                                                                                                });
+                                                                                                                                });
 
-                                                                                                                                  bot.on('pre_checkout_query', (ctx) => ctx.answerPreCheckoutQuery(true));
+                                                                                                                                bot.on('pre_checkout_query', (ctx) => ctx.answerPreCheckoutQuery(true));
 
-                                                                                                                                  bot.on('successful_payment', (ctx) => {
-                                                                                                                                    const payment = ctx.message.successful_payment;
-                                                                                                                                      const payload = JSON.parse(payment.invoice_payload);
-                                                                                                                                        users[payload.userId].points += payload.points;
-                                                                                                                                          ctx.reply(`✅ Успешно! Ты купил ${payload.points.toLocaleString()} баллов за ${payment.total_amount} ⭐\nТвой новый баланс: ${users[payload.userId].points.toLocaleString()} баллов.`);
-                                                                                                                                          });
+                                                                                                                                bot.on('successful_payment', (ctx) => {
+                                                                                                                                  const payment = ctx.message.successful_payment;
+                                                                                                                                    const payload = JSON.parse(payment.invoice_payload);
+                                                                                                                                      users[payload.userId].points += payload.points;
+                                                                                                                                        ctx.reply(`✅ Успешно! Ты купил ${payload.points.toLocaleString()} баллов за ${payment.total_amount} ⭐\nТвой новый баланс: ${users[payload.userId].points.toLocaleString()} баллов.`);
+                                                                                                                                        });
 
-                                                                                                                                          // Запуск
-                                                                                                                                          bot.launch().then(() => console.log('✅ Бот запущен!'));
-                                                                                                                                          const PORT = process.env.PORT || 3000;
-                                                                                                                                          http.createServer((req, res) => {
-                                                                                                                                            res.writeHead(200, { 'Content-Type': 'text/plain' });
-                                                                                                                                              res.end('Bot is alive!\n');
-                                                                                                                                              }).listen(PORT, () => console.log(`✅ Сервер на порту ${PORT}`));
+                                                                                                                                        // Запуск
+                                                                                                                                        bot.launch().then(() => console.log('✅ Бот запущен!'));
+                                                                                                                                        const PORT = process.env.PORT || 3000;
+                                                                                                                                        http.createServer((req, res) => {
+                                                                                                                                          res.writeHead(200, { 'Content-Type': 'text/plain' });
+                                                                                                                                            res.end('Bot is alive!\n');
+                                                                                                                                            }).listen(PORT, () => console.log(`✅ Сервер на порту ${PORT}`));
