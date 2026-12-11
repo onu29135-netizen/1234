@@ -8,12 +8,13 @@ const MIN_PRICE = 10; // Минимальная ставка за подписк
 
 const bot = new Telegraf(BOT_TOKEN);
 
+// Подключение к базе данных
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false }
 });
 
-// Создаем таблицы (пользователи и задания)
+// Создаем таблицы
 pool.query(`
   CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY, points BIGINT DEFAULT 0);
   CREATE TABLE IF NOT EXISTS tasks (
@@ -25,12 +26,16 @@ pool.query(`
   );
 `).catch(err => console.error('Ошибка БД:', err));
 
+// Главное меню
 const mainMenu = Markup.keyboard([
   ['💰 Заработать', '📢 Рекламировать'],
   ['🛒 Магазин', '👤 Мой кабинет'],
   ['🔍 ОП (Проверка подписки)', '📊 Статистика'],
   ['ℹ️ Инструкция']
 ]).resize();
+
+// Хранилище состояний для создания заданий
+const userStates = {};
 
 async function getBalance(userId) {
   const res = await pool.query('SELECT points FROM users WHERE id = $1', [userId]);
@@ -43,24 +48,25 @@ async function updatePoints(userId, amount) {
     ON CONFLICT (id) DO UPDATE SET points = users.points + $2;
   `, [userId, amount]);
 }
+
+bot.start(async (ctx) => {
+  const balance = await getBalance(ctx.from.id);
+  ctx.reply(`Привет, ${ctx.from.first_name}!\nТвой баланс: ${balance.toLocaleString()} баллов.\nВыбери действие 👇`, mainMenu);
+});
+
 // ==========================================
 // СЕКРЕТНАЯ КОМАНДА ДЛЯ АДМИНА (БЕЗЛИМИТ)
 // ==========================================
 bot.command('admin', async (ctx) => {
-  // ЗАМЕНИ 'ТВОЙ_ID' на свой реальный ID в Telegram (узнать можно в "Мой кабинет")
-  const MY_ID = 7083450123; // <-- Вставь сюда свой ID
+  // ВСТАВЬ СЮДА СВОЙ ID 7083450123
+  const MY_ID = 123456789; 
   
   if (ctx.from.id !== MY_ID) {
     return ctx.reply('У тебя нет прав для этой команды.');
   }
   
-  // Начисляем себе 1 000 000 000 баллов
   await updatePoints(MY_ID, 1000000000);
   ctx.reply('👑 Режим Бога активирован! Тебе начислено 1 000 000 000 баллов.');
-});
-bot.start(async (ctx) => {
-  const balance = await getBalance(ctx.from.id);
-  ctx.reply(`Привет, ${ctx.from.first_name}!\nТвой баланс: ${balance.toLocaleString()} баллов.\nВыбери действие 👇`, mainMenu);
 });
 
 // ==========================================
@@ -69,29 +75,48 @@ bot.start(async (ctx) => {
 bot.hears('📢 Рекламировать', async (ctx) => {
   const balance = await getBalance(ctx.from.id);
   if (balance < MIN_PRICE) {
-    return ctx.reply(`❌ У тебя мало баллов для создания задания. Минимум: ${MIN_PRICE}. Купи их в магазине.`);
+    return ctx.reply(`❌ У тебя мало баллов. Минимум: ${MIN_PRICE}. Купи их в магазине.`);
   }
   
+  userStates[ctx.from.id] = 'waiting_for_link';
   ctx.reply('Отправь ссылку на свой канал/чат (например, https://t.me/my_channel). Бот должен быть админом там!');
-  bot.once('text', async (ctx) => {
-    const link = ctx.message.text;
-    if (!link.includes('t.me/')) return ctx.reply('❌ Это не похоже на ссылку Telegram.');
-    
-    ctx.reply(`Сколько баллов ты готов заплатить за 1 подписку? (Минимум ${MIN_PRICE}):`);
-    bot.once('text', async (ctx) => {
-      const price = parseInt(ctx.message.text);
-      if (isNaN(price) || price < MIN_PRICE) return ctx.reply(`❌ Цена должна быть числом и не меньше ${MIN_PRICE}.`);
-      
-      const userBalance = await getBalance(ctx.from.id);
-      if (userBalance < price) return ctx.reply('❌ Недостаточно баллов на балансе.');
+});
 
-      // Списываем баллы и создаем задание
-      await updatePoints(ctx.from.id, -price);
-      await pool.query('INSERT INTO tasks (creator_id, link, price) VALUES ($1, $2, $3)', [ctx.from.id, link, price]);
-      
-      ctx.reply(`✅ Задание создано!\nСсылка: ${link}\nЦена: ${price} баллов.`, mainMenu);
-    });
-  });
+// Обработчик текста (для ссылки и цены)
+bot.on('text', async (ctx) => {
+  const userId = ctx.from.id;
+  const state = userStates[userId];
+
+  if (state === 'waiting_for_link') {
+    const link = ctx.message.text;
+    if (!link.includes('t.me/')) {
+      return ctx.reply('❌ Это не похоже на ссылку Telegram. Попробуй еще раз.');
+    }
+    
+    userStates[userId] = { link: link }; // Переходим к вводу цены
+    return ctx.reply(`Сколько баллов ты готов заплатить за 1 подписку? (Минимум ${MIN_PRICE}):`);
+  }
+
+  if (state && state.link) {
+    const price = parseInt(ctx.message.text);
+    if (isNaN(price) || price < MIN_PRICE) {
+      return ctx.reply(`❌ Цена должна быть числом и не меньше ${MIN_PRICE}.`);
+    }
+    
+    const userBalance = await getBalance(userId);
+    if (userBalance < price) {
+      delete userStates[userId];
+      return ctx.reply('❌ Недостаточно баллов на балансе.');
+    }
+
+    // Списываем баллы и создаем задание
+    await updatePoints(userId, -price);
+    await pool.query('INSERT INTO tasks (creator_id, link, price) VALUES ($1, $2, $3)', [userId, state.link, price]);
+    
+    const savedLink = state.link;
+    delete userStates[userId]; // Сбрасываем состояние
+    return ctx.reply(`✅ Задание создано!\nСсылка: ${savedLink}\nЦена: ${price} баллов.`, mainMenu);
+  }
 });
 
 // ==========================================
@@ -111,7 +136,6 @@ bot.hears('💰 Заработать', async (ctx) => {
   );
 });
 
-// Проверка выполнения задания (упрощенно, для теста просто начисляем баллы)
 bot.action(/^check_(\d+)$/, async (ctx) => {
   const taskId = ctx.match[1];
   const res = await pool.query("SELECT * FROM tasks WHERE id = $1", [taskId]);
@@ -120,7 +144,6 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
   const task = res.rows[0];
 
   // В реальности здесь нужно проверять подписку через getChatMember
-  // Сейчас для теста просто начисляем баллы и закрываем задание
   await updatePoints(ctx.from.id, task.price);
   await pool.query("UPDATE tasks SET status = 'done' WHERE id = $1", [taskId]);
   
