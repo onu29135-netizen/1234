@@ -5,7 +5,7 @@ const { Pool } = require('pg');
 const BOT_TOKEN = process.env.BOT_TOKEN || '8366096013:AAGAJJtzZx2r_qhD0YkXkGseezy09sV_4cU';
 const TARGET_CHAT_ID = process.env.TARGET_CHAT_ID || '@piarion';
 const MIN_PRICE = 350; 
-const MIN_COMPLETIONS = 10; // Минимум 10 выполнений на задание
+const MIN_COMPLETIONS = 10;
 
 const bot = new Telegraf(BOT_TOKEN);
 
@@ -14,27 +14,18 @@ const pool = new Pool({
   ssl: { rejectUnauthorized: false }
 });
 
-// Бот сам создаст таблицы и добавит недостающие колонки при первом запуске
+// Создаем таблицы (на случай чистого запуска)
 pool.query(`
-  CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY, points BIGINT DEFAULT 0, referrer_id BIGINT DEFAULT NULL);
-  
+  CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY, points BIGINT DEFAULT 0, referrer_id BIGINT DEFAULT NULL, last_action_time BIGINT DEFAULT 0);
   CREATE TABLE IF NOT EXISTS tasks (
-    id SERIAL PRIMARY KEY, 
-    creator_id BIGINT, 
-    link TEXT, 
-    price BIGINT, 
-    status TEXT DEFAULT 'active'
+    id SERIAL PRIMARY KEY, creator_id BIGINT, link TEXT, price BIGINT, status TEXT DEFAULT 'active'
   );
   ALTER TABLE tasks ADD COLUMN IF NOT EXISTS max_completions BIGINT DEFAULT 10;
   ALTER TABLE tasks ADD COLUMN IF NOT EXISTS current_completions BIGINT DEFAULT 0;
-  
   CREATE TABLE IF NOT EXISTS user_tasks (
-    id SERIAL PRIMARY KEY, 
-    user_id BIGINT, 
-    task_id BIGINT, 
-    UNIQUE(user_id, task_id)
+    id SERIAL PRIMARY KEY, user_id BIGINT, task_id BIGINT, UNIQUE(user_id, task_id)
   );
-`).catch(err => console.error('Ошибка БД при инициализации:', err));
+`).catch(err => console.error('Ошибка БД:', err));
 
 const mainMenu = Markup.keyboard([
   ['💰 Заработать', '📢 Рекламировать'],
@@ -75,14 +66,14 @@ bot.start(async (ctx) => {
   }
 
   const balance = await getBalance(userId);
-  ctx.reply(`Привет, ${ctx.from.first_name}!\nТвой баланс: ${balance.toLocaleString()} баллов.\nВыбери действие 👇`, mainMenu);
+  ctx.reply(`Привет, ${ctx.from.first_name}!\nТвой баланс: ${balance.toLocaleString()} GOLD.\nВыбери действие 👇`, mainMenu);
 });
 
 bot.command('admin', async (ctx) => {
   const MY_ID = 7083450123; // <-- ВСТАВЬ СЮДА СВОЙ ID
   if (ctx.from.id !== MY_ID) return ctx.reply('У тебя нет прав.');
   await updatePoints(MY_ID, 1000000000);
-  ctx.reply('👑 Режим Бога активирован! +1 000 000 000 баллов.');
+  ctx.reply('👑 Режим Бога активирован! +1 000 000 000 GOLD.');
 });
 
 // ==========================================
@@ -92,7 +83,7 @@ bot.hears('👥 Рефералы', async (ctx) => {
   const botInfo = await ctx.telegram.getMe();
   const link = `https://t.me/${botInfo.username}?start=${ctx.from.id}`;
   const refCount = await pool.query('SELECT COUNT(*) FROM users WHERE referrer_id = $1', [ctx.from.id]);
-  ctx.reply(`👥 Твоя реферальная ссылка:\n${link}\n\nЗа каждого друга ты получаешь 500 баллов!\nТы уже пригласил: ${refCount.rows[0].count} чел.`);
+  ctx.reply(`👥 Твоя реферальная ссылка:\n${link}\n\nЗа каждого друга ты получаешь 500 GOLD!\nТы уже пригласил: ${refCount.rows[0].count} чел.`);
 });
 
 bot.hears('📊 Статистика', async (ctx) => {
@@ -110,7 +101,7 @@ bot.hears('📢 Рекламировать', async (ctx) => {
   const minCost = MIN_PRICE * MIN_COMPLETIONS;
   
   if (balance < minCost) {
-    return ctx.reply(`❌ У тебя мало баллов. Для создания задания на ${MIN_COMPLETIONS} чел. нужно минимум ${minCost.toLocaleString()} баллов. Купи их в магазине.`);
+    return ctx.reply(`❌ У тебя мало GOLD. Для создания задания на ${MIN_COMPLETIONS} чел. нужно минимум ${minCost.toLocaleString()} GOLD. Купи их в магазине.`);
   }
   
   userStates[ctx.from.id] = 'waiting_for_link';
@@ -128,7 +119,6 @@ bot.on('text', async (ctx, next) => {
     return next(); 
   }
 
-  // Обработка добавления баланса в редакторе
   if (state && state.action === 'add_balance') {
     const addCount = parseInt(text);
     if (isNaN(addCount) || addCount <= 0) return ctx.reply('❌ Введи нормальное число.');
@@ -138,7 +128,7 @@ bot.on('text', async (ctx, next) => {
     const totalCost = task.price * addCount;
     
     const balance = await getBalance(userId);
-    if (balance < totalCost) return ctx.reply(`❌ Недостаточно баллов. Нужно ${totalCost.toLocaleString()}.`);
+    if (balance < totalCost) return ctx.reply(`❌ Недостаточно GOLD. Нужно ${totalCost.toLocaleString()}.`);
     
     await updatePoints(userId, -totalCost);
     await pool.query("UPDATE tasks SET max_completions = max_completions + $1 WHERE id = $2", [addCount, state.taskId]);
@@ -147,11 +137,10 @@ bot.on('text', async (ctx, next) => {
     return ctx.reply(`✅ Баланс задания пополнен на ${addCount} выполнений!`, mainMenu);
   }
 
-  // Создание задания
   if (state === 'waiting_for_link') {
     if (!text.includes('t.me/')) return ctx.reply('❌ Это не ссылка Telegram.');
     userStates[userId] = { link: text }; 
-    return ctx.reply(`Шаг 2/3. Сколько баллов ты готов платить за 1 подписку? (Минимум ${MIN_PRICE}):`);
+    return ctx.reply(`Шаг 2/3. Сколько GOLD ты готов платить за 1 подписку? (Минимум ${MIN_PRICE}):`);
   }
 
   if (state && state.link && !state.price) {
@@ -170,14 +159,14 @@ bot.on('text', async (ctx, next) => {
     
     if (userBalance < totalCost) {
       delete userStates[userId];
-      return ctx.reply(`❌ Недостаточно баллов! Нужно ${totalCost.toLocaleString()}, у тебя ${userBalance.toLocaleString()}.`);
+      return ctx.reply(`❌ Недостаточно GOLD! Нужно ${totalCost.toLocaleString()}, у тебя ${userBalance.toLocaleString()}.`);
     }
 
     await updatePoints(userId, -totalCost);
     await pool.query('INSERT INTO tasks (creator_id, link, price, max_completions) VALUES ($1, $2, $3, $4)', [userId, state.link, state.price, maxComp]);
     
     delete userStates[userId]; 
-    return ctx.reply(`✅ Задание создано!\nЦена: ${state.price} баллов.\nЛимит: ${maxComp} чел.\nСписано: ${totalCost.toLocaleString()} баллов.`, mainMenu);
+    return ctx.reply(`✅ Задание создано!\nЦена: ${state.price} GOLD.\nЛимит: ${maxComp} чел.\nСписано: ${totalCost.toLocaleString()} GOLD.`, mainMenu);
   }
 
   return next(); 
@@ -233,29 +222,53 @@ bot.action(/^page_(\d+)$/, async (ctx) => {
 });
 bot.action('ignore', (ctx) => ctx.answerCbQuery());
 
+// ПРОВЕРКА ПОДПИСКИ И ЗАЩИТА ОТ БОТОВ
 bot.action(/^check_(\d+)$/, async (ctx) => {
   const taskId = ctx.match[1];
+  const userId = ctx.from.id;
+  
+  // 1. ЗАЩИТА: Проверка, что пользователь есть в базе (нажимал /start)
+  const userExists = await pool.query('SELECT last_action_time FROM users WHERE id = $1', [userId]);
+  if (userExists.rows.length === 0) {
+    return ctx.answerCbQuery('❌ Сначала напиши /start в боте!', { show_alert: true });
+  }
+
+  // 2. ЗАЩИТА: Проверка на флуд (нельзя проверять чаще 1 раза в 5 секунд)
+  const now = Date.now();
+  const lastAction = parseInt(userExists.rows[0].last_action_time);
+  if (now - lastAction < 5000) {
+    return ctx.answerCbQuery('⏳ Подожди 5 секунд перед следующей проверкой!', { show_alert: true });
+  }
+
+  // 3. ЗАЩИТА: Проверка профиля (нет юзернейма или аватарки — похоже на бота)
+  if (!ctx.from.username && !ctx.from.first_name) {
+    return ctx.answerCbQuery('❌ У твоего профиля нет имени или юзернейма. Действие заблокировано.', { show_alert: true });
+  }
+
+  // Обновляем время последнего действия
+  await pool.query('UPDATE users SET last_action_time = $1 WHERE id = $2', [now, userId]);
+
   const res = await pool.query("SELECT * FROM tasks WHERE id = $1", [taskId]);
   if (res.rows.length === 0) return ctx.answerCbQuery('Задание не найдено.');
   const task = res.rows[0];
 
-  const doneCheck = await pool.query("SELECT * FROM user_tasks WHERE user_id = $1 AND task_id = $2", [ctx.from.id, taskId]);
+  const doneCheck = await pool.query("SELECT * FROM user_tasks WHERE user_id = $1 AND task_id = $2", [userId, taskId]);
   if (doneCheck.rows.length > 0) return ctx.answerCbQuery('❌ Ты уже выполнял это задание!', { show_alert: true });
 
   try {
     const chatUsername = '@' + task.link.replace('https://t.me/', '').replace('t.me/', '').split('/')[0];
-    const chatMember = await ctx.telegram.getChatMember(chatUsername, ctx.from.id);
+    const chatMember = await ctx.telegram.getChatMember(chatUsername, userId);
     
     if (['member', 'administrator', 'creator'].includes(chatMember.status)) {
-      await updatePoints(ctx.from.id, task.price);
+      await updatePoints(userId, task.price);
       await pool.query("UPDATE tasks SET current_completions = current_completions + 1 WHERE id = $1", [taskId]);
-      await pool.query("INSERT INTO user_tasks (user_id, task_id) VALUES ($1, $2)", [ctx.from.id, taskId]);
+      await pool.query("INSERT INTO user_tasks (user_id, task_id) VALUES ($1, $2)", [userId, taskId]);
 
       if (task.current_completions + 1 >= task.max_completions) {
         await pool.query("UPDATE tasks SET status = 'done' WHERE id = $1", [taskId]);
       }
       
-      await ctx.answerCbQuery(`✅ Подписка подтверждена! +${task.price} баллов`);
+      await ctx.answerCbQuery(`✅ Подписка подтверждена! +${task.price} GOLD`);
       await ctx.editMessageReplyMarkup({ inline_keyboard: [] });
     } else {
       await ctx.answerCbQuery('❌ Ты не подписан на этот канал!', { show_alert: true });
@@ -271,7 +284,7 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
 bot.hears('👤 Мой кабинет', async (ctx) => {
   const balance = await getBalance(ctx.from.id);
   ctx.reply(
-    `👤 Твой ID: ${ctx.from.id}\n💳 Баланс: ${balance.toLocaleString()} баллов\n\nВыбери действие:`,
+    `👤 Твой ID: ${ctx.from.id}\n💳 Баланс: ${balance.toLocaleString()} GOLD\n\nВыбери действие:`,
     Markup.inlineKeyboard([[Markup.button.callback('📋 Мои задания', 'my_tasks')]])
   );
 });
@@ -284,7 +297,7 @@ bot.action('my_tasks', async (ctx) => {
 
   for (const task of res.rows) {
     const statusEmoji = task.status === 'active' ? '🟢 Активно' : '🔴 Завершено';
-    const text = `📋 Задание ID: ${task.id}\n\n🔗 Ссылка: ${task.link}\n💰 Цена: ${task.price} баллов\n📊 Выполнено: ${task.current_completions} из ${task.max_completions}\nСтатус: ${statusEmoji}`;
+    const text = `📋 Задание ID: ${task.id}\n\n🔗 Ссылка: ${task.link}\n💰 Цена: ${task.price} GOLD\n📊 Выполнено: ${task.current_completions} из ${task.max_completions}\nСтатус: ${statusEmoji}`;
     
     await ctx.reply(text, Markup.inlineKeyboard([
       [Markup.button.callback(`⚙️ Управлять заданием`, `manage_${task.id}`)]
@@ -324,12 +337,12 @@ bot.action(/^add_bal_(\d+)$/, async (ctx) => {
 // МАГАЗИН
 // ==========================================
 bot.hears('🛒 Магазин', async (ctx) => {
-  ctx.reply(`Выбери пакет баллов:`, Markup.inlineKeyboard([
-    [Markup.button.callback('🪙 180 000 = 100 ⭐', 'buy_180k')],
-    [Markup.button.callback('🪙 450 000 = 250 ⭐', 'buy_450k')],
-    [Markup.button.callback('🪙 1 350 000 = 750 ⭐', 'buy_1.35m')],
-    [Markup.button.callback('🪙 2 700 000 = 1499 ⭐', 'buy_2.7m')],
-    [Markup.button.callback('🪙 4 500 000 = 2499 ⭐', 'buy_4.5m')],
+  ctx.reply(`Выбери пакет GOLD:`, Markup.inlineKeyboard([
+    [Markup.button.callback('🪙 180 000 GOLD = 100 ⭐', 'buy_180k')],
+    [Markup.button.callback('🪙 450 000 GOLD = 250 ⭐', 'buy_450k')],
+    [Markup.button.callback('🪙 1 350 000 GOLD = 750 ⭐', 'buy_1.35m')],
+    [Markup.button.callback('🪙 2 700 000 GOLD = 1499 ⭐', 'buy_2.7m')],
+    [Markup.button.callback('🪙 4 500 000 GOLD = 2499 ⭐', 'buy_4.5m')],
   ]));
 });
 
@@ -343,9 +356,9 @@ bot.action(/^buy_(.+)$/, async (ctx) => {
   if (pack === '4.5m') { points = 4500000; stars = 2499; }
 
   await ctx.replyWithInvoice({
-    title: `Пакет ${points.toLocaleString()} баллов`,
-    description: `Покупка баллов`, payload: JSON.stringify({ userId: ctx.from.id, points }),
-    provider_token: '', currency: 'XTR', prices: [{ label: `${points} баллов`, amount: stars }],
+    title: `Пакет ${points.toLocaleString()} GOLD`,
+    description: `Покупка GOLD`, payload: JSON.stringify({ userId: ctx.from.id, points }),
+    provider_token: '', currency: 'XTR', prices: [{ label: `${points} GOLD`, amount: stars }],
   });
 });
 
@@ -353,7 +366,7 @@ bot.on('pre_checkout_query', (ctx) => ctx.answerPreCheckoutQuery(true));
 bot.on('successful_payment', async (ctx) => {
   const payload = JSON.parse(ctx.message.successful_payment.invoice_payload);
   await updatePoints(payload.userId, payload.points);
-  ctx.reply(`✅ Успешно куплено ${payload.points.toLocaleString()} баллов!`);
+  ctx.reply(`✅ Успешно куплено ${payload.points.toLocaleString()} GOLD!`);
 });
 
 // Запуск
