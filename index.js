@@ -4,7 +4,7 @@ const { Pool } = require('pg');
 
 const BOT_TOKEN = process.env.BOT_TOKEN || '8366096013:AAHLDpZpXTIar04J6_mO5P6SrBlk2OYKpls';
 const TARGET_CHAT_ID = process.env.TARGET_CHAT_ID || '@piarion';
-const MIN_PRICE = 10; // Минимальная ставка
+const MIN_PRICE = 10; 
 
 const bot = new Telegraf(BOT_TOKEN);
 
@@ -13,7 +13,6 @@ const pool = new Pool({
   ssl: { rejectUnauthorized: false }
 });
 
-// Создаем таблицы
 pool.query(`
   CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY, points BIGINT DEFAULT 0);
   CREATE TABLE IF NOT EXISTS tasks (
@@ -32,7 +31,6 @@ const mainMenu = Markup.keyboard([
   ['ℹ️ Инструкция']
 ]).resize();
 
-// Хранилище состояний
 const userStates = {};
 
 async function getBalance(userId) {
@@ -52,9 +50,6 @@ bot.start(async (ctx) => {
   ctx.reply(`Привет, ${ctx.from.first_name}!\nТвой баланс: ${balance.toLocaleString()} баллов.\nВыбери действие 👇`, mainMenu);
 });
 
-// ==========================================
-// СЕКРЕТНАЯ КОМАНДА ДЛЯ АДМИНА
-// ==========================================
 bot.command('admin', async (ctx) => {
   const MY_ID = 7083450123; // <-- ВСТАВЬ СЮДА СВОЙ ID
   if (ctx.from.id !== MY_ID) return ctx.reply('У тебя нет прав для этой команды.');
@@ -63,34 +58,31 @@ bot.command('admin', async (ctx) => {
 });
 
 // ==========================================
-// РЕКЛАМИРОВАТЬ (Создание задания)
+// ОБРАБОТЧИК ТЕКСТА (С ЗАЩИТОЙ ОТ КНОПОК)
 // ==========================================
-bot.hears('📢 Рекламировать', async (ctx) => {
-  const balance = await getBalance(ctx.from.id);
-  if (balance < MIN_PRICE) {
-    return ctx.reply(`❌ У тебя мало баллов. Минимум: ${MIN_PRICE}. Купи их в магазине.`);
-  }
-  
-  userStates[ctx.from.id] = 'waiting_for_link';
-  ctx.reply('Отправь ссылку на свой канал/чат (например, https://t.me/my_channel). Бот должен быть админом там!');
-});
-
-// Обработчик текста (для ссылки и цены)
-bot.on('text', async (ctx) => {
+bot.on('text', async (ctx, next) => {
+  const text = ctx.message.text;
   const userId = ctx.from.id;
   const state = userStates[userId];
 
+  // Если пользователь нажал кнопку меню, а не ввел текст — сбрасываем ожидание и идем дальше
+  const menuButtons = ['💰 Заработать', '📢 Рекламировать', '🛒 Магазин', '👤 Мой кабинет', '🔍 ОП (Проверка подписки)', '📊 Статистика', 'ℹ️ Инструкция'];
+  if (menuButtons.includes(text)) {
+    delete userStates[userId]; // Сбрасываем состояние
+    return next(); // Передаем управление обработчикам кнопок ниже
+  }
+
+  // Логика создания задания
   if (state === 'waiting_for_link') {
-    const link = ctx.message.text;
-    if (!link.includes('t.me/')) {
-      return ctx.reply('❌ Это не похоже на ссылку Telegram. Попробуй еще раз.');
+    if (!text.includes('t.me/')) {
+      return ctx.reply('❌ Это не похоже на ссылку Telegram. Отправь ссылку (например, https://t.me/my_channel) или нажми другую кнопку.');
     }
-    userStates[userId] = { link: link }; 
+    userStates[userId] = { link: text }; 
     return ctx.reply(`Сколько баллов ты готов заплатить за 1 подписку? (Минимум ${MIN_PRICE}):`);
   }
 
   if (state && state.link) {
-    const price = parseInt(ctx.message.text);
+    const price = parseInt(text);
     if (isNaN(price) || price < MIN_PRICE) {
       return ctx.reply(`❌ Цена должна быть числом и не меньше ${MIN_PRICE}.`);
     }
@@ -107,13 +99,23 @@ bot.on('text', async (ctx) => {
     delete userStates[userId]; 
     return ctx.reply(`✅ Задание создано!\nСсылка: ${savedLink}\nЦена: ${price} баллов.`, mainMenu);
   }
+
+  return next(); // Если это просто текст без состояния — пропускаем
 });
 
 // ==========================================
-// ОСТАЛЬНЫЕ КНОПКИ (СО СБРОСОМ СОСТОЯНИЯ)
+// ОСТАЛЬНЫЕ КНОПКИ
 // ==========================================
+bot.hears('📢 Рекламировать', async (ctx) => {
+  const balance = await getBalance(ctx.from.id);
+  if (balance < MIN_PRICE) {
+    return ctx.reply(`❌ У тебя мало баллов. Минимум: ${MIN_PRICE}. Купи их в магазине.`);
+  }
+  userStates[ctx.from.id] = 'waiting_for_link';
+  ctx.reply('Отправь ссылку на свой канал/чат (например, https://t.me/my_channel). Бот должен быть админом там!');
+});
+
 bot.hears('💰 Заработать', async (ctx) => {
-  delete userStates[ctx.from.id]; // Сброс состояния
   const res = await pool.query("SELECT * FROM tasks WHERE status = 'active' LIMIT 1");
   if (res.rows.length === 0) return ctx.reply('😔 Пока нет доступных заданий. Заходи позже!');
   
@@ -128,7 +130,6 @@ bot.hears('💰 Заработать', async (ctx) => {
 });
 
 bot.hears('🛒 Магазин', async (ctx) => {
-  delete userStates[ctx.from.id]; // Сброс состояния
   ctx.reply(
     `Выбери пакет баллов:`,
     Markup.inlineKeyboard([
@@ -140,18 +141,15 @@ bot.hears('🛒 Магазин', async (ctx) => {
 });
 
 bot.hears('👤 Мой кабинет', async (ctx) => {
-  delete userStates[ctx.from.id]; // Сброс состояния
   const balance = await getBalance(ctx.from.id);
   ctx.reply(`👤 Твой ID: ${ctx.from.id}\n💳 Баланс: ${balance.toLocaleString()} баллов`);
 });
 
 bot.hears('📊 Статистика', async (ctx) => {
-  delete userStates[ctx.from.id];
   ctx.reply('Статистика бота (в разработке).');
 });
 
 bot.hears('ℹ️ Инструкция', async (ctx) => {
-  delete userStates[ctx.from.id];
   ctx.reply('Этот бот помогает продвигаться в Telegram. Подробности скоро!');
 });
 
