@@ -278,18 +278,18 @@ bot.hears('👤 Мой кабинет', async (ctx) => {
 
 bot.action('my_tasks', async (ctx) => {
   await ctx.answerCbQuery();
-  const res = await pool.query("SELECT * FROM tasks WHERE creator_id = $1 ORDER BY id DESC LIMIT 10", [ctx.from.id]);
+  const res = await pool.query("SELECT * FROM tasks WHERE creator_id = $1 ORDER BY id DESC LIMIT 5", [ctx.from.id]);
+  
   if (res.rows.length === 0) return ctx.reply('У тебя пока нет созданных заданий.');
 
-  let text = '📋 Твои последние задания:\n\n';
-  const buttons = [];
-
-  res.rows.forEach(task => {
-    text += `🔗 ${task.link}\n💰 Цена: ${task.price} | 📊 Выполнено: ${task.current_completions} из ${task.max_completions} | Статус: ${task.status === 'active' ? '🟢 Активно' : '🔴 Завершено'}\n\n`;
-    buttons.push([Markup.button.callback(`⚙️ Управлять (ID: ${task.id})`, `manage_${task.id}`)]);
-  });
-
-  await ctx.reply(text, Markup.inlineKeyboard(buttons));
+  for (const task of res.rows) {
+    const statusEmoji = task.status === 'active' ? '🟢 Активно' : '🔴 Завершено';
+    const text = `📋 Задание ID: ${task.id}\n\n🔗 Ссылка: ${task.link}\n💰 Цена: ${task.price} баллов\n📊 Выполнено: ${task.current_completions} из ${task.max_completions}\nСтатус: ${statusEmoji}`;
+    
+    await ctx.reply(text, Markup.inlineKeyboard([
+      [Markup.button.callback(`⚙️ Управлять заданием`, `manage_${task.id}`)]
+    ]));
+  }
 });
 
 bot.action(/^manage_(\d+)$/, async (ctx) => {
