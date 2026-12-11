@@ -43,7 +43,21 @@ async function updatePoints(userId, amount) {
     ON CONFLICT (id) DO UPDATE SET points = users.points + $2;
   `, [userId, amount]);
 }
-
+// ==========================================
+// СЕКРЕТНАЯ КОМАНДА ДЛЯ АДМИНА (БЕЗЛИМИТ)
+// ==========================================
+bot.command('admin', async (ctx) => {
+  // ЗАМЕНИ 'ТВОЙ_ID' на свой реальный ID в Telegram (узнать можно в "Мой кабинет")
+  const MY_ID = 7083450123; // <-- Вставь сюда свой ID
+  
+  if (ctx.from.id !== MY_ID) {
+    return ctx.reply('У тебя нет прав для этой команды.');
+  }
+  
+  // Начисляем себе 1 000 000 000 баллов
+  await updatePoints(MY_ID, 1000000000);
+  ctx.reply('👑 Режим Бога активирован! Тебе начислено 1 000 000 000 баллов.');
+});
 bot.start(async (ctx) => {
   const balance = await getBalance(ctx.from.id);
   ctx.reply(`Привет, ${ctx.from.first_name}!\nТвой баланс: ${balance.toLocaleString()} баллов.\nВыбери действие 👇`, mainMenu);
