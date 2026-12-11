@@ -70,7 +70,7 @@ bot.hears('📢 Рекламировать', async (ctx) => {
   ctx.reply('Отправь ссылку на свой канал/чат (например, https://t.me/my_channel). Бот должен быть админом там!');
 });
 
-// Обработчик текста (с защитой от кнопок)
+// Обработчик текста
 bot.on('text', async (ctx, next) => {
   const text = ctx.message.text;
   const userId = ctx.from.id;
@@ -120,7 +120,7 @@ bot.hears('💰 Заработать', async (ctx) => {
 });
 
 async function showTasksPage(ctx, page) {
-  const limit = 10; // 10 заданий на страницу
+  const limit = 10; 
   const offset = page * limit;
 
   const res = await pool.query(
@@ -178,9 +178,7 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
   const task = res.rows[0];
 
   try {
-    // Извлекаем юзернейм канала (например, https://t.me/my_channel -> @my_channel)
     const chatUsername = '@' + task.link.replace('https://t.me/', '').replace('t.me/', '').split('/')[0];
-    
     const chatMember = await ctx.telegram.getChatMember(chatUsername, ctx.from.id);
     
     if (['member', 'administrator', 'creator'].includes(chatMember.status)) {
@@ -188,7 +186,6 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
       await pool.query("UPDATE tasks SET status = 'done' WHERE id = $1", [taskId]);
       
       await ctx.answerCbQuery(`✅ Подписка подтверждена! +${task.price} баллов`);
-      // Убираем кнопку после выполнения
       await ctx.editMessageReplyMarkup({ inline_keyboard: [] });
     } else {
       await ctx.answerCbQuery('❌ Ты не подписан на этот канал!', { show_alert: true });
@@ -209,6 +206,8 @@ bot.hears('🛒 Магазин', async (ctx) => {
       [Markup.button.callback('🪙 180 000 баллов = 100 ⭐', 'buy_180k')],
       [Markup.button.callback('🪙 450 000 баллов = 250 ⭐', 'buy_450k')],
       [Markup.button.callback('🪙 1 350 000 баллов = 750 ⭐', 'buy_1.35m')],
+      [Markup.button.callback('🪙 2 700 000 баллов = 1499 ⭐', 'buy_2.7m')],
+      [Markup.button.callback('🪙 4 500 000 баллов = 2499 ⭐', 'buy_4.5m')],
     ])
   );
 });
@@ -226,13 +225,18 @@ bot.hears('ℹ️ Инструкция', async (ctx) => {
   ctx.reply('Этот бот помогает продвигаться в Telegram. Подробности скоро!');
 });
 
-// Оплата Stars
+// ==========================================
+// ОПЛАТА STARS
+// ==========================================
 bot.action(/^buy_(.+)$/, async (ctx) => {
   const pack = ctx.match[1];
   let points = 0, stars = 0;
+  
   if (pack === '180k') { points = 180000; stars = 100; }
   if (pack === '450k') { points = 450000; stars = 250; }
   if (pack === '1.35m') { points = 1350000; stars = 750; }
+  if (pack === '2.7m') { points = 2700000; stars = 1499; }
+  if (pack === '4.5m') { points = 4500000; stars = 2499; }
 
   await ctx.replyWithInvoice({
     title: `Пакет ${points.toLocaleString()} баллов`,
