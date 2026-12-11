@@ -2,7 +2,7 @@ const { Telegraf, Markup } = require('telegraf');
 const http = require('http');
 const { Pool } = require('pg');
 
-const BOT_TOKEN = process.env.BOT_TOKEN || '8366096013:AAGlWs5rjRp3kDajxgFZ--QGmdAkpw0H8B0';
+const BOT_TOKEN = process.env.BOT_TOKEN || '8366096013:AAGAJJtzZx2r_qhD0YkXkGseezy09sV_4cU';
 const TARGET_CHAT_ID = process.env.TARGET_CHAT_ID || '@piarion';
 const MIN_PRICE = 350; 
 const MIN_COMPLETIONS = 10; // Минимум 10 выполнений на задание
