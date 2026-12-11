@@ -14,19 +14,6 @@ const pool = new Pool({
   ssl: { rejectUnauthorized: false }
 });
 
-// Создаем таблицы (на случай чистого запуска)
-pool.query(`
-  CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY, points BIGINT DEFAULT 0, referrer_id BIGINT DEFAULT NULL, last_action_time BIGINT DEFAULT 0);
-  CREATE TABLE IF NOT EXISTS tasks (
-    id SERIAL PRIMARY KEY, creator_id BIGINT, link TEXT, price BIGINT, status TEXT DEFAULT 'active'
-  );
-  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS max_completions BIGINT DEFAULT 10;
-  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS current_completions BIGINT DEFAULT 0;
-  CREATE TABLE IF NOT EXISTS user_tasks (
-    id SERIAL PRIMARY KEY, user_id BIGINT, task_id BIGINT, UNIQUE(user_id, task_id)
-  );
-`).catch(err => console.error('Ошибка БД:', err));
-
 const mainMenu = Markup.keyboard([
   ['💰 Заработать', '📢 Рекламировать'],
   ['🛒 Магазин', '👤 Мой кабинет'],
@@ -49,6 +36,44 @@ async function updatePoints(userId, amount) {
 }
 
 // ==========================================
+// ИНИЦИАЛИЗАЦИЯ БАЗЫ ДАННЫХ
+// ==========================================
+async function initDB() {
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS users (
+        id BIGINT PRIMARY KEY, 
+        points BIGINT DEFAULT 0, 
+        referrer_id BIGINT DEFAULT NULL, 
+        last_action_time BIGINT DEFAULT 0
+      );
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS referrer_id BIGINT DEFAULT NULL;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS last_action_time BIGINT DEFAULT 0;
+      
+      CREATE TABLE IF NOT EXISTS tasks (
+        id SERIAL PRIMARY KEY, 
+        creator_id BIGINT, 
+        link TEXT, 
+        price BIGINT, 
+        status TEXT DEFAULT 'active'
+      );
+      ALTER TABLE tasks ADD COLUMN IF NOT EXISTS max_completions BIGINT DEFAULT 10;
+      ALTER TABLE tasks ADD COLUMN IF NOT EXISTS current_completions BIGINT DEFAULT 0;
+      
+      CREATE TABLE IF NOT EXISTS user_tasks (
+        id SERIAL PRIMARY KEY, 
+        user_id BIGINT, 
+        task_id BIGINT, 
+        UNIQUE(user_id, task_id)
+      );
+    `);
+    console.log('✅ База данных успешно инициализирована!');
+  } catch (err) {
+    console.error('❌ Ошибка инициализации БД:', err);
+  }
+}
+
+// ==========================================
 // СТАРТ И РЕФЕРАЛЫ
 // ==========================================
 bot.start(async (ctx) => {
@@ -60,7 +85,7 @@ bot.start(async (ctx) => {
     let referrerId = null;
     if (payload && parseInt(payload) !== userId) {
       referrerId = parseInt(payload);
-      await updatePoints(referrerId, 500); // Бонус пригласившему
+      await updatePoints(referrerId, 500); 
     }
     await pool.query('INSERT INTO users (id, points, referrer_id) VALUES ($1, 0, $2)', [userId, referrerId]);
   }
@@ -222,30 +247,25 @@ bot.action(/^page_(\d+)$/, async (ctx) => {
 });
 bot.action('ignore', (ctx) => ctx.answerCbQuery());
 
-// ПРОВЕРКА ПОДПИСКИ И ЗАЩИТА ОТ БОТОВ
 bot.action(/^check_(\d+)$/, async (ctx) => {
   const taskId = ctx.match[1];
   const userId = ctx.from.id;
   
-  // 1. ЗАЩИТА: Проверка, что пользователь есть в базе (нажимал /start)
   const userExists = await pool.query('SELECT last_action_time FROM users WHERE id = $1', [userId]);
   if (userExists.rows.length === 0) {
     return ctx.answerCbQuery('❌ Сначала напиши /start в боте!', { show_alert: true });
   }
 
-  // 2. ЗАЩИТА: Проверка на флуд (нельзя проверять чаще 1 раза в 5 секунд)
   const now = Date.now();
   const lastAction = parseInt(userExists.rows[0].last_action_time);
   if (now - lastAction < 5000) {
     return ctx.answerCbQuery('⏳ Подожди 5 секунд перед следующей проверкой!', { show_alert: true });
   }
 
-  // 3. ЗАЩИТА: Проверка профиля (нет юзернейма или аватарки — похоже на бота)
   if (!ctx.from.username && !ctx.from.first_name) {
     return ctx.answerCbQuery('❌ У твоего профиля нет имени или юзернейма. Действие заблокировано.', { show_alert: true });
   }
 
-  // Обновляем время последнего действия
   await pool.query('UPDATE users SET last_action_time = $1 WHERE id = $2', [now, userId]);
 
   const res = await pool.query("SELECT * FROM tasks WHERE id = $1", [taskId]);
@@ -369,7 +389,11 @@ bot.on('successful_payment', async (ctx) => {
   ctx.reply(`✅ Успешно куплено ${payload.points.toLocaleString()} GOLD!`);
 });
 
-// Запуск
-bot.launch().then(() => console.log('✅ Бот запущен!'));
-const PORT = process.env.PORT || 3000;
-http.createServer((req, res) => { res.writeHead(200); res.end('Bot is alive!\n'); }).listen(PORT, () => console.log(`✅ Сервер на порту ${PORT}`));
+// ==========================================
+// ЗАПУСК (Сначала БД, потом бот)
+// ==========================================
+initDB().then(() => {
+  bot.launch().then(() => console.log('✅ Бот запущен!'));
+  const PORT = process.env.PORT || 3000;
+  http.createServer((req, res) => { res.writeHead(200); res.end('Bot is alive!\n'); }).listen(PORT, () => console.log(`✅ Сервер на порту ${PORT}`));
+});
