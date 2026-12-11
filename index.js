@@ -4,136 +4,163 @@ const { Pool } = require('pg');
 
 const BOT_TOKEN = process.env.BOT_TOKEN || '8366096013:AAHLDpZpXTIar04J6_mO5P6SrBlk2OYKpls';
 const TARGET_CHAT_ID = process.env.TARGET_CHAT_ID || '@piarion';
+const MIN_PRICE = 10; // Минимальная ставка за подписку
 
 const bot = new Telegraf(BOT_TOKEN);
 
-// Подключение к базе данных
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-    ssl: { rejectUnauthorized: false }
+  ssl: { rejectUnauthorized: false }
+});
+
+// Создаем таблицы (пользователи и задания)
+pool.query(`
+  CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY, points BIGINT DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS tasks (
+    id SERIAL PRIMARY KEY,
+    creator_id BIGINT,
+    link TEXT,
+    price BIGINT,
+    status TEXT DEFAULT 'active'
+  );
+`).catch(err => console.error('Ошибка БД:', err));
+
+const mainMenu = Markup.keyboard([
+  ['💰 Заработать', '📢 Рекламировать'],
+  ['🛒 Магазин', '👤 Мой кабинет'],
+  ['🔍 ОП (Проверка подписки)', '📊 Статистика'],
+  ['ℹ️ Инструкция']
+]).resize();
+
+async function getBalance(userId) {
+  const res = await pool.query('SELECT points FROM users WHERE id = $1', [userId]);
+  return res.rows.length ? parseInt(res.rows[0].points) : 0;
+}
+
+async function updatePoints(userId, amount) {
+  await pool.query(`
+    INSERT INTO users (id, points) VALUES ($1, $2)
+    ON CONFLICT (id) DO UPDATE SET points = users.points + $2;
+  `, [userId, amount]);
+}
+
+bot.start(async (ctx) => {
+  const balance = await getBalance(ctx.from.id);
+  ctx.reply(`Привет, ${ctx.from.first_name}!\nТвой баланс: ${balance.toLocaleString()} баллов.\nВыбери действие 👇`, mainMenu);
+});
+
+// ==========================================
+// РЕКЛАМИРОВАТЬ (Создание задания)
+// ==========================================
+bot.hears('📢 Рекламировать', async (ctx) => {
+  const balance = await getBalance(ctx.from.id);
+  if (balance < MIN_PRICE) {
+    return ctx.reply(`❌ У тебя мало баллов для создания задания. Минимум: ${MIN_PRICE}. Купи их в магазине.`);
+  }
+  
+  ctx.reply('Отправь ссылку на свой канал/чат (например, https://t.me/my_channel). Бот должен быть админом там!');
+  bot.once('text', async (ctx) => {
+    const link = ctx.message.text;
+    if (!link.includes('t.me/')) return ctx.reply('❌ Это не похоже на ссылку Telegram.');
+    
+    ctx.reply(`Сколько баллов ты готов заплатить за 1 подписку? (Минимум ${MIN_PRICE}):`);
+    bot.once('text', async (ctx) => {
+      const price = parseInt(ctx.message.text);
+      if (isNaN(price) || price < MIN_PRICE) return ctx.reply(`❌ Цена должна быть числом и не меньше ${MIN_PRICE}.`);
+      
+      const userBalance = await getBalance(ctx.from.id);
+      if (userBalance < price) return ctx.reply('❌ Недостаточно баллов на балансе.');
+
+      // Списываем баллы и создаем задание
+      await updatePoints(ctx.from.id, -price);
+      await pool.query('INSERT INTO tasks (creator_id, link, price) VALUES ($1, $2, $3)', [ctx.from.id, link, price]);
+      
+      ctx.reply(`✅ Задание создано!\nСсылка: ${link}\nЦена: ${price} баллов.`, mainMenu);
     });
+  });
+});
 
-    // Создание таблицы пользователей
-    pool.query(`
-      CREATE TABLE IF NOT EXISTS users (
-          id BIGINT PRIMARY KEY,
-              points BIGINT DEFAULT 0
-                );
-                `).catch(err => console.error('Ошибка создания таблицы:', err));
+// ==========================================
+// ЗАРАБОТАТЬ (Выполнение задания)
+// ==========================================
+bot.hears('💰 Заработать', async (ctx) => {
+  const res = await pool.query("SELECT * FROM tasks WHERE status = 'active' LIMIT 1");
+  if (res.rows.length === 0) return ctx.reply('😔 Пока нет доступных заданий. Заходи позже!');
 
-                // Главное меню
-                const mainMenu = Markup.keyboard([
-                  ['💰 Заработать', '📢 Рекламировать'],
-                    ['🛒 Магазин', '👤 Мой кабинет'],
-                      ['🔍 ОП (Проверка подписки)', '📊 Статистика'],
-                        ['ℹ️ Инструкция']
-                        ]).resize();
+  const task = res.rows[0];
+  ctx.reply(
+    `📋 Задание: Подписаться на ${task.link}\n💰 Награда: ${task.price} баллов`,
+    Markup.inlineKeyboard([
+      [Markup.button.url('🔗 Перейти', task.link)],
+      [Markup.button.callback('✅ Я подписался', `check_${task.id}`)]
+    ])
+  );
+});
 
-                        // Получение баланса
-                        async function getBalance(userId) {
-                          try {
-                              const res = await pool.query('SELECT points FROM users WHERE id = $1', [userId]);
-                                  return res.rows.length ? parseInt(res.rows[0].points) : 0;
-                                    } catch (e) {
-                                        console.error('Ошибка БД (getBalance):', e.message);
-                                            return 0;
-                                              }
-                                              }
+// Проверка выполнения задания (упрощенно, для теста просто начисляем баллы)
+bot.action(/^check_(\d+)$/, async (ctx) => {
+  const taskId = ctx.match[1];
+  const res = await pool.query("SELECT * FROM tasks WHERE id = $1", [taskId]);
+  
+  if (res.rows.length === 0) return ctx.answerCbQuery('Задание не найдено.');
+  const task = res.rows[0];
 
-                                              // Начисление баллов
-                                              async function addPoints(userId, amount) {
-                                                try {
-                                                    await pool.query(`
-                                                          INSERT INTO users (id, points) VALUES ($1, $2)
-                                                                ON CONFLICT (id) DO UPDATE SET points = users.points + $2;
-                                                                    `, [userId, amount]);
-                                                                      } catch (e) {
-                                                                          console.error('Ошибка БД (addPoints):', e.message);
-                                                                            }
-                                                                            }
+  // В реальности здесь нужно проверять подписку через getChatMember
+  // Сейчас для теста просто начисляем баллы и закрываем задание
+  await updatePoints(ctx.from.id, task.price);
+  await pool.query("UPDATE tasks SET status = 'done' WHERE id = $1", [taskId]);
+  
+  await ctx.answerCbQuery(`✅ Задание выполнено! +${task.price} баллов`);
+  await ctx.editMessageText(`Ты выполнил задание и получил ${task.price} баллов!`);
+});
 
-                                                                            bot.start(async (ctx) => {
-                                                                              const userId = ctx.from.id;
-                                                                                const balance = await getBalance(userId);
+// ==========================================
+// МАГАЗИН И КАБИНЕТ
+// ==========================================
+bot.hears('🛒 Магазин', async (ctx) => {
+  ctx.reply(
+    `Выбери пакет баллов:`,
+    Markup.inlineKeyboard([
+      [Markup.button.callback('🪙 180 000 баллов = 100 ⭐', 'buy_180k')],
+      [Markup.button.callback('🪙 450 000 баллов = 250 ⭐', 'buy_450k')],
+      [Markup.button.callback('🪙 1 350 000 баллов = 750 ⭐', 'buy_1.35m')],
+    ])
+  );
+});
 
-                                                                                  ctx.reply(
-                                                                                      `Привет, ${ctx.from.first_name}!\nТвой баланс: ${balance.toLocaleString()} баллов.\nВыбери действие на клавиатуре ниже 👇`,
-                                                                                          mainMenu
-                                                                                            );
-                                                                                            });
+bot.hears('👤 Мой кабинет', async (ctx) => {
+  const balance = await getBalance(ctx.from.id);
+  ctx.reply(`👤 Твой ID: ${ctx.from.id}\n💳 Баланс: ${balance.toLocaleString()} баллов`);
+});
 
-                                                                                            bot.hears('💰 Заработать', async (ctx) => {
-                                                                                              ctx.reply('Тут будут задания на подписку (в разработке).');
-                                                                                              });
+// Оплата Stars
+bot.action(/^buy_(.+)$/, async (ctx) => {
+  const pack = ctx.match[1];
+  let points = 0, stars = 0;
+  if (pack === '180k') { points = 180000; stars = 100; }
+  if (pack === '450k') { points = 450000; stars = 250; }
+  if (pack === '1.35m') { points = 1350000; stars = 750; }
 
-                                                                                              bot.hears('📢 Рекламировать', async (ctx) => {
-                                                                                                ctx.reply('Тут ты сможешь создать свое задание для продвижения (в разработке).');
-                                                                                                });
+  await ctx.replyWithInvoice({
+    title: `Пакет ${points.toLocaleString()} баллов`,
+    description: `Покупка баллов`,
+    payload: JSON.stringify({ userId: ctx.from.id, points }),
+    provider_token: '', currency: 'XTR',
+    prices: [{ label: `${points} баллов`, amount: stars }],
+  });
+});
 
-                                                                                                bot.hears('🛒 Магазин', async (ctx) => {
-                                                                                                  ctx.reply(
-                                                                                                      `Выбери пакет баллов для покупки за Telegram Stars ⭐:`,
-                                                                                                          Markup.inlineKeyboard([
-                                                                                                                [Markup.button.callback('🪙 180 000 баллов = 100 ⭐', 'buy_180k')],
-                                                                                                                      [Markup.button.callback('🪙 450 000 баллов = 250 ⭐', 'buy_450k')],
-                                                                                                                            [Markup.button.callback('🪙 1 350 000 баллов = 750 ⭐', 'buy_1.35m')],
-                                                                                                                                  [Markup.button.callback('🪙 2 700 000 баллов = 1499 ⭐', 'buy_2.7m')],
-                                                                                                                                        [Markup.button.callback('🪙 4 500 000 баллов = 2499 ⭐', 'buy_4.5m')],
-                                                                                                                                            ])
-                                                                                                                                              );
-                                                                                                                                              });
+bot.on('pre_checkout_query', (ctx) => ctx.answerPreCheckoutQuery(true));
+bot.on('successful_payment', async (ctx) => {
+  const payload = JSON.parse(ctx.message.successful_payment.invoice_payload);
+  await updatePoints(payload.userId, payload.points);
+  ctx.reply(`✅ Успешно куплено ${payload.points.toLocaleString()} баллов!`);
+});
 
-                                                                                                                                              bot.hears('👤 Мой кабинет', async (ctx) => {
-                                                                                                                                                const userId = ctx.from.id;
-                                                                                                                                                  const balance = await getBalance(userId);
-                                                                                                                                                    ctx.reply(`👤 Твой ID: ${userId}\n💳 Баланс: ${balance.toLocaleString()} баллов`);
-                                                                                                                                                    });
-
-                                                                                                                                                    bot.hears('📊 Статистика', async (ctx) => {
-                                                                                                                                                      ctx.reply('Статистика бота (в разработке).');
-                                                                                                                                                      });
-
-                                                                                                                                                      bot.hears('ℹ️ Инструкция', async (ctx) => {
-                                                                                                                                                        ctx.reply('Этот бот помогает продвигаться в Telegram. Подробности скоро!');
-                                                                                                                                                        });
-
-                                                                                                                                                        bot.action(/^buy_(.+)$/, async (ctx) => {
-                                                                                                                                                          const pack = ctx.match[1];
-                                                                                                                                                            let points = 0;
-                                                                                                                                                              let stars = 0;
-
-                                                                                                                                                                if (pack === '180k') { points = 180000; stars = 100; }
-                                                                                                                                                                  if (pack === '450k') { points = 450000; stars = 250; }
-                                                                                                                                                                    if (pack === '1.35m') { points = 1350000; stars = 750; }
-                                                                                                                                                                      if (pack === '2.7m') { points = 2700000; stars = 1499; }
-                                                                                                                                                                        if (pack === '4.5m') { points = 4500000; stars = 2499; }
-
-                                                                                                                                                                          await ctx.replyWithInvoice({
-                                                                                                                                                                              title: `Пакет ${points.toLocaleString()} баллов`,
-                                                                                                                                                                                  description: `Покупка баллов для продвижения`,
-                                                                                                                                                                                      payload: JSON.stringify({ userId: ctx.from.id, points: points }),
-                                                                                                                                                                                          provider_token: '', 
-                                                                                                                                                                                              currency: 'XTR',    
-                                                                                                                                                                                                  prices: [{ label: `${points.toLocaleString()} баллов`, amount: stars }], 
-                                                                                                                                                                                                    });
-                                                                                                                                                                                                    });
-
-                                                                                                                                                                                                    bot.on('pre_checkout_query', (ctx) => ctx.answerPreCheckoutQuery(true));
-
-                                                                                                                                                                                                    bot.on('successful_payment', async (ctx) => {
-                                                                                                                                                                                                      const payment = ctx.message.successful_payment;
-                                                                                                                                                                                                        const payload = JSON.parse(payment.invoice_payload);
-                                                                                                                                                                                                          
-                                                                                                                                                                                                            await addPoints(payload.userId, payload.points);
-                                                                                                                                                                                                              const newBalance = await getBalance(payload.userId);
-                                                                                                                                                                                                                
-                                                                                                                                                                                                                  ctx.reply(`✅ Успешно! Ты купил ${payload.points.toLocaleString()} баллов за ${payment.total_amount} ⭐\nТвой новый баланс: ${newBalance.toLocaleString()} баллов.`);
-                                                                                                                                                                                                                  });
-
-                                                                                                                                                                                                                  // Запуск
-                                                                                                                                                                                                                  bot.launch().then(() => console.log('✅ Бот запущен!'));
-                                                                                                                                                                                                                  const PORT = process.env.PORT || 3000;
-                                                                                                                                                                                                                  http.createServer((req, res) => {
-                                                                                                                                                                                                                    res.writeHead(200, { 'Content-Type': 'text/plain' });
-                                                                                                                                                                                                                      res.end('Bot is alive!\n');
-                                                                                                                                                                                                                      }).listen(PORT, () => console.log(`✅ Сервер на порту ${PORT}`));
+// Запуск
+bot.launch().then(() => console.log('✅ Бот запущен!'));
+const PORT = process.env.PORT || 3000;
+http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.end('Bot is alive!\n');
+}).listen(PORT, () => console.log(`✅ Сервер на порту ${PORT}`));
