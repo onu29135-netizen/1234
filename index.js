@@ -5,13 +5,12 @@ const { Pool } = require('pg');
 // ==========================================
 // НАСТРОЙКИ
 // ==========================================
-// Бот будет брать токен ТОЛЬКО из переменных Railway, 
-// чтобы избежать конфликтов со старым токеном в коде.
 const BOT_TOKEN = process.env.BOT_TOKEN; 
 const MY_ID = 7083450123; // <-- ВСТАВЬ СЮДА СВОЙ ID В TELEGRAM
+const BANNER_URL = 'https://imgur.com/a/8HviZH4; // <-- ВСТАВЬ ССЫЛКУ НА КАРТИНКУ СЮДА
 
 if (!BOT_TOKEN) {
-  console.error('❌ ОШИБКА: Переменная BOT_TOKEN не найдена в Railway!');
+  console.error('❌ ОШИБКА: Переменная BOT_TOKEN не найдена!');
   process.exit(1);
 }
 
@@ -19,6 +18,7 @@ const MIN_PRICES = { sub: 350, views: 50, reactions: 100, bot: 350 };
 const bot = new Telegraf(BOT_TOKEN);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
 
+// Красивое меню
 const mainMenu = Markup.keyboard([
   ['💰 Заработать', '📢 Рекламировать'],
   ['🎬 Смотреть рекламу', '🛒 Магазин'],
@@ -66,7 +66,7 @@ async function initDB() {
 }
 
 // ==========================================
-// СТАРТ И РЕФЕРАЛЫ
+// СТАРТ (С КРАСИВОЙ КАРТИНКОЙ)
 // ==========================================
 bot.start(async (ctx) => {
   const userId = ctx.from.id;
@@ -79,24 +79,41 @@ bot.start(async (ctx) => {
     await pool.query('INSERT INTO users (id, points, referrer_id) VALUES ($1, 0, $2)', [userId, referrerId]);
   }
   const balance = await getBalance(userId);
-  ctx.reply(`Привет, ${ctx.from.first_name}!\nТвой баланс: ${balance.toLocaleString()} GOLD.\nВыбери действие 👇`, mainMenu);
+  
+  const text = `<b>👋 Привет, ${ctx.from.first_name}!</b>\n\n` +
+               `💎 Твой баланс: <code>${balance.toLocaleString()} GOLD</code>\n\n` +
+               `Выбери действие на клавиатуре ниже 👇`;
+
+  // Пытаемся отправить с картинкой, если ссылка указана
+  try {
+    if (BANNER_URL !== 'https://i.imgur.com/YOUR_IMAGE_LINK.jpg') {
+      await ctx.replyWithPhoto(BANNER_URL, { caption: text, parse_mode: 'HTML', ...mainMenu });
+    } else {
+      await ctx.replyWithHTML(text, mainMenu);
+    }
+  } catch (e) {
+    await ctx.replyWithHTML(text, mainMenu);
+  }
 });
 
 bot.command('admin', async (ctx) => {
   if (ctx.from.id !== MY_ID) return ctx.reply('У тебя нет прав.');
   await updatePoints(MY_ID, 1000000000);
-  ctx.reply('👑 Режим Бога активирован! +1 000 000 000 GOLD.');
+  ctx.replyWithHTML(`👑 <b>Режим Бога активирован!</b>\n+1 000 000 000 GOLD.`);
 });
 
+// ==========================================
+// РЕФЕРАЛЫ
+// ==========================================
 bot.hears('👥 Рефералы', async (ctx) => {
   const botInfo = await ctx.telegram.getMe();
   const link = `https://t.me/${botInfo.username}?start=${ctx.from.id}`;
   const refCount = await pool.query('SELECT COUNT(*) FROM users WHERE referrer_id = $1', [ctx.from.id]);
-  ctx.reply(`👥 Твоя ссылка:\n${link}\n\nЗа друга дают 35 000 GOLD. +10% от его действий!\nПриглашено: ${refCount.rows[0].count} чел.`);
+  ctx.replyWithHTML(`<b>👥 Твоя реферальная ссылка:</b>\n<code>${link}</code>\n\nЗа друга дают <b>35 000 GOLD</b>. +10% от его действий!\n👤 Приглашено: <b>${refCount.rows[0].count} чел.</b>`);
 });
 
 // ==========================================
-// ЗАРАБОТОК ЗА РЕКЛАМУ (2000 GOLD, КД 15 МИНУТ)
+// РЕКЛАМА
 // ==========================================
 bot.hears('🎬 Смотреть рекламу', async (ctx) => {
   const userId = ctx.from.id;
@@ -107,11 +124,11 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
 
   if (now - lastAction < COOLDOWN) {
     const timeLeft = Math.ceil((COOLDOWN - (now - lastAction)) / 60000);
-    return ctx.reply(`⏳ Следующая реклама будет доступна через ${timeLeft} мин.`);
+    return ctx.replyWithHTML(`⏳ <b>Подожди!</b> Следующая реклама будет доступна через <b>${timeLeft} мин.</b>`);
   }
 
   await pool.query('UPDATE users SET last_action_time = $1 WHERE id = $2', [now, userId]);
-  const msg = await ctx.reply('🎬 Загрузка рекламы... Пожалуйста, подожди 5 секунд.');
+  const msg = await ctx.replyWithHTML(`🎬 <i>Загрузка рекламы... Пожалуйста, подожди 5 секунд.</i>`);
 
   setTimeout(async () => {
     const AD_REWARD = 2000;
@@ -121,24 +138,19 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
     
     const user = await pool.query("SELECT referrer_id FROM users WHERE id = $1", [userId]);
     if (user.rows[0].referrer_id) {
-      const refBonus = Math.floor(AD_REWARD * 0.1);
-      await updatePoints(user.rows[0].referrer_id, refBonus);
+      await updatePoints(user.rows[0].referrer_id, Math.floor(AD_REWARD * 0.1));
     }
 
     await ctx.telegram.editMessageText(
       ctx.chat.id, msg.message_id, null, 
-      `✅ Реклама просмотрена! Тебе начислено ${AD_REWARD} GOLD.\nСледующая через 15 минут.`
+      `✅ <b>Реклама просмотрена!</b>\nТебе начислено <code>${AD_REWARD} GOLD</code>.\nСледующая через 15 минут.`,
+      { parse_mode: 'HTML' }
     );
   }, 5000);
 });
 
-bot.action('watch_ad', async (ctx) => {
-  await ctx.answerCbQuery();
-  await ctx.reply('Нажми кнопку «🎬 Смотреть рекламу» в главном меню!', mainMenu);
-});
-
 // ==========================================
-// МЕНЮ «ЗАРАБОТАТЬ»
+// ЗАРАБОТАТЬ (КРАСИВЫЙ СПИСОК)
 // ==========================================
 bot.hears('💰 Заработать', async (ctx) => {
   const subs = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active' AND type = 'sub' AND current_completions < max_completions");
@@ -146,7 +158,7 @@ bot.hears('💰 Заработать', async (ctx) => {
   const reactions = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active' AND type = 'reactions' AND current_completions < max_completions");
   const bots = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active' AND type = 'bot' AND current_completions < max_completions");
 
-  ctx.reply(`Выбери раздел для заработка:`, Markup.inlineKeyboard([
+  ctx.replyWithHTML(`<b>💎 Выбери раздел для заработка:</b>`, Markup.inlineKeyboard([
     [Markup.button.callback(`📢 Подписки · ${subs.rows[0].count}`, 'tasks_sub'), Markup.button.callback(`👁 Просмотры · ${views.rows[0].count}`, 'tasks_views')],
     [Markup.button.callback(`🤖 Боты · ${bots.rows[0].count}`, 'tasks_bot'), Markup.button.callback(`❤️ Реакции · ${reactions.rows[0].count}`, 'tasks_reactions')],
     [Markup.button.callback(`🎬 Смотреть рекламу`, 'watch_ad')]
@@ -156,13 +168,17 @@ bot.hears('💰 Заработать', async (ctx) => {
 bot.action(/^tasks_(\w+)$/, async (ctx) => {
   await ctx.answerCbQuery();
   const type = ctx.match[1];
-  const res = await pool.query("SELECT * FROM tasks WHERE status = 'active' AND type = $1 AND current_completions < max_completions LIMIT 10", [type]);
+  const res = await pool.query("SELECT * FROM tasks WHERE status = 'active' AND type = $1 AND current_completions < max_completions LIMIT 5", [type]);
   
-  if (res.rows.length === 0) return ctx.reply('😔 В этом разделе пока нет заданий.');
+  if (res.rows.length === 0) return ctx.replyWithHTML('😔 <b>В этом разделе пока нет заданий.</b>');
   
   for (const task of res.rows) {
-    await ctx.reply(`📋 Задание: ${task.link}\n💰 Награда: ${task.price} GOLD`, Markup.inlineKeyboard([
-      [Markup.button.url('🔗 Перейти', task.link)],
+    const text = `<b>📋 Задание #${task.id}</b>\n\n` +
+                 `🔗 Ссылка: <a href="${task.link}">Перейти</a>\n` +
+                 `💰 Награда: <code>${task.price} GOLD</code>`;
+                 
+    await ctx.replyWithHTML(text, Markup.inlineKeyboard([
+      [Markup.button.url('🔗 Выполнить', task.link)],
       [Markup.button.callback('✅ Проверить', `check_${task.id}`)]
     ]));
   }
@@ -172,11 +188,11 @@ bot.action(/^tasks_(\w+)$/, async (ctx) => {
 // РЕКЛАМИРОВАТЬ
 // ==========================================
 bot.hears('📢 Рекламировать', async (ctx) => {
-  ctx.reply(`Выбери тип задания:`, Markup.inlineKeyboard([
-    [Markup.button.callback(`📢 Подписки (от 350)`, 'create_sub')],
-    [Markup.button.callback(`👁 Просмотры (от 50)`, 'create_views')],
-    [Markup.button.callback(`❤️ Реакции (от 100)`, 'create_reactions')],
-    [Markup.button.callback(`🤖 Боты (от 350)`, 'create_bot')]
+  ctx.replyWithHTML(`<b>📢 Выбери тип задания:</b>`, Markup.inlineKeyboard([
+    [Markup.button.callback(`📢 Подписки (от 350 GOLD)`, 'create_sub')],
+    [Markup.button.callback(`👁 Просмотры (от 50 GOLD)`, 'create_views')],
+    [Markup.button.callback(`❤️ Реакции (от 100 GOLD)`, 'create_reactions')],
+    [Markup.button.callback(`🤖 Боты (от 350 GOLD)`, 'create_bot')]
   ]));
 });
 
@@ -185,11 +201,11 @@ bot.action(/^create_(\w+)$/, async (ctx) => {
   const minPrice = MIN_PRICES[type] || MIN_PRICES.sub;
   userStates[ctx.from.id] = { action: 'creating', type: type, minPrice: minPrice };
   await ctx.answerCbQuery();
-  await ctx.reply(`Отправь ссылку на объект (например, https://t.me/my_channel). Минимальная цена: ${minPrice} GOLD.`);
+  await ctx.replyWithHTML(`Отправь ссылку на объект (например, <code>https://t.me/my_channel</code>).\nМинимальная цена: <b>${minPrice} GOLD</b>.`);
 });
 
 // ==========================================
-// ВЫПОЛНЕНИЕ (10% РЕФЕРАЛУ)
+// ВЫПОЛНЕНИЕ
 // ==========================================
 bot.action(/^check_(\d+)$/, async (ctx) => {
   const taskId = ctx.match[1];
@@ -210,8 +226,7 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
 
     const user = await pool.query("SELECT referrer_id FROM users WHERE id = $1", [userId]);
     if (user.rows[0].referrer_id) {
-      const refBonus = Math.floor(task.price * 0.1);
-      await updatePoints(user.rows[0].referrer_id, refBonus);
+      await updatePoints(user.rows[0].referrer_id, Math.floor(task.price * 0.1));
     }
 
     await ctx.answerCbQuery(`✅ Выполнено! +${task.price} GOLD`);
@@ -230,40 +245,40 @@ bot.on('text', async (ctx, next) => {
   const state = userStates[userId];
   
   if (state && state.action === 'creating') {
-    if (!text.includes('t.me/')) return ctx.reply('❌ Это не ссылка.');
+    if (!text.includes('t.me/')) return ctx.replyWithHTML('❌ Это не ссылка.');
     userStates[userId].link = text;
-    return ctx.reply(`Сколько GOLD за 1 выполнение? (Минимум ${state.minPrice}):`);
+    return ctx.replyWithHTML(`Сколько GOLD за 1 выполнение? (Минимум <b>${state.minPrice}</b>):`);
   }
 
   if (state && state.link && !state.price) {
     const price = parseInt(text);
-    if (isNaN(price) || price < state.minPrice) return ctx.reply(`❌ Минимум ${state.minPrice} GOLD.`);
+    if (isNaN(price) || price < state.minPrice) return ctx.replyWithHTML(`❌ Минимум ${state.minPrice} GOLD.`);
     userStates[userId].price = price;
-    return ctx.reply(`Сколько человек должно выполнить? (Минимум 10):`);
+    return ctx.replyWithHTML(`Сколько человек должно выполнить? (Минимум <b>10</b>):`);
   }
 
   if (state && state.price && !state.max_comp) {
     const maxComp = parseInt(text);
-    if (isNaN(maxComp) || maxComp < 10) return ctx.reply(`❌ Минимум 10 выполнений.`);
+    if (isNaN(maxComp) || maxComp < 10) return ctx.replyWithHTML(`❌ Минимум 10 выполнений.`);
     
     const totalCost = state.price * maxComp;
     const balance = await getBalance(userId);
-    if (balance < totalCost) return ctx.reply(`❌ Нужно ${totalCost} GOLD, у тебя ${balance}.`);
+    if (balance < totalCost) return ctx.replyWithHTML(`❌ Нужно <b>${totalCost} GOLD</b>, у тебя ${balance}.`);
 
     await updatePoints(userId, -totalCost);
     await pool.query('INSERT INTO tasks (creator_id, link, price, type, max_completions) VALUES ($1, $2, $3, $4, $5)', [userId, state.link, state.price, state.type, maxComp]);
     
     delete userStates[userId]; 
-    return ctx.reply(`✅ Задание создано! Списано ${totalCost} GOLD.`, mainMenu);
+    return ctx.replyWithHTML(`✅ <b>Задание создано!</b>\nСписано <code>${totalCost} GOLD</code>.`, mainMenu);
   }
   return next(); 
 });
 
 // ==========================================
-// МАГАЗИН, КАБИНЕТ И СТАТИСТИКА
+// МАГАЗИН И КАБИНЕТ
 // ==========================================
 bot.hears('🛒 Магазин', async (ctx) => {
-  ctx.reply(`Выбери пакет GOLD:`, Markup.inlineKeyboard([
+  ctx.replyWithHTML(`<b>🛒 Выбери пакет GOLD:</b>`, Markup.inlineKeyboard([
     [Markup.button.callback('🪙 180 000 GOLD = 100 ⭐', 'buy_180k')],
     [Markup.button.callback('🪙 450 000 GOLD = 250 ⭐', 'buy_450k')],
     [Markup.button.callback('🪙 1 350 000 GOLD = 750 ⭐', 'buy_1.35m')],
@@ -274,17 +289,17 @@ bot.hears('🛒 Магазин', async (ctx) => {
 
 bot.hears('👤 Мой кабинет', async (ctx) => {
   const balance = await getBalance(ctx.from.id);
-  ctx.reply(`👤 ID: ${ctx.from.id}\n💳 Баланс: ${balance} GOLD\n\nВыбери действие:`, Markup.inlineKeyboard([[Markup.button.callback('📋 Мои задания', 'my_tasks')]]));
+  ctx.replyWithHTML(`<b>👤 Твой профиль</b>\n\n🆔 ID: <code>${ctx.from.id}</code>\n💎 Баланс: <code>${balance} GOLD</code>\n\nВыбери действие:`, Markup.inlineKeyboard([[Markup.button.callback('📋 Мои задания', 'my_tasks')]]));
 });
 
 bot.action('my_tasks', async (ctx) => {
   await ctx.answerCbQuery();
   const res = await pool.query("SELECT * FROM tasks WHERE creator_id = $1 ORDER BY id DESC LIMIT 5", [ctx.from.id]);
-  if (res.rows.length === 0) return ctx.reply('У тебя пока нет созданных заданий.');
+  if (res.rows.length === 0) return ctx.replyWithHTML('У тебя пока нет созданных заданий.');
 
   for (const task of res.rows) {
     const statusEmoji = task.status === 'active' ? '🟢 Активно' : '🔴 Завершено';
-    await ctx.reply(`📋 Задание ID: ${task.id}\n\n🔗 Ссылка: ${task.link}\n💰 Цена: ${task.price} GOLD\n📊 Выполнено: ${task.current_completions} из ${task.max_completions}\nСтатус: ${statusEmoji}`, Markup.inlineKeyboard([[Markup.button.callback(`⚙️ Управлять`, `manage_${task.id}`)]]));
+    await ctx.replyWithHTML(`<b>📋 Задание ID: ${task.id}</b>\n\n🔗 Ссылка: ${task.link}\n💰 Цена: <code>${task.price} GOLD</code>\n📊 Выполнено: ${task.current_completions} из ${task.max_completions}\nСтатус: ${statusEmoji}`, Markup.inlineKeyboard([[Markup.button.callback(`⚙️ Управлять`, `manage_${task.id}`)]]));
   }
 });
 
@@ -292,11 +307,11 @@ bot.action(/^manage_(\d+)$/, async (ctx) => {
   const taskId = ctx.match[1];
   const res = await pool.query("SELECT * FROM tasks WHERE id = $1", [taskId]);
   const task = res.rows[0];
-  await ctx.editMessageText(`⚙️ Управление заданием ID: ${task.id}\n\nСсылка: ${task.link}\nВыполнено: ${task.current_completions}/${task.max_completions}`, Markup.inlineKeyboard([
+  await ctx.editMessageText(`<b>⚙️ Управление заданием ID: ${task.id}</b>\n\nСсылка: ${task.link}\nВыполнено: ${task.current_completions}/${task.max_completions}`, { parse_mode: 'HTML', ...Markup.inlineKeyboard([
     [Markup.button.callback('❌ Удалить задание', `del_${task.id}`)],
     [Markup.button.callback('➕ Добавить баланс', `add_bal_${task.id}`)],
     [Markup.button.callback('⬅️ Назад', 'my_tasks')]
-  ]));
+  ])});
 });
 
 bot.action(/^del_(\d+)$/, async (ctx) => {
@@ -309,7 +324,7 @@ bot.action(/^add_bal_(\d+)$/, async (ctx) => {
   const taskId = ctx.match[1];
   userStates[ctx.from.id] = { action: 'add_balance', taskId };
   await ctx.answerCbQuery();
-  await ctx.reply(`Сколько выполнений добавить к заданию ${taskId}?`);
+  await ctx.replyWithHTML(`Сколько выполнений добавить к заданию ${taskId}?`);
 });
 
 bot.action(/^buy_(.+)$/, async (ctx) => {
@@ -332,7 +347,7 @@ bot.on('pre_checkout_query', (ctx) => ctx.answerPreCheckoutQuery(true));
 bot.on('successful_payment', async (ctx) => {
   const payload = JSON.parse(ctx.message.successful_payment.invoice_payload);
   await updatePoints(payload.userId, payload.points);
-  ctx.reply(`✅ Успешно куплено ${payload.points.toLocaleString()} GOLD!`);
+  ctx.replyWithHTML(`✅ <b>Успешно куплено ${payload.points.toLocaleString()} GOLD!</b>`);
 });
 
 // ==========================================
