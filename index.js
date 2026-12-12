@@ -27,7 +27,18 @@ const MIN_PRICES = { sub: 350, views: 50, reactions: 100, bot: 350 };
 const bot = new Telegraf(BOT_TOKEN);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
 
-const mainMenu = Markup.keyboard([
+// ==========================================
+// КЛАВИАТУРЫ (РАЗНЫЕ ДЛЯ АДМИНА И ЮЗЕРОВ)
+// ==========================================
+const userMenu = Markup.keyboard([
+  ['💰 Заработать', '📢 Рекламировать'],
+  ['🎬 Смотреть рекламу', '🛒 Магазин'],
+  ['👤 Мой кабинет', '📊 Статистика'],
+  ['👥 Рефералы', '🔗 Ссылки'],
+  ['ℹ️ Инструкция']
+]).resize();
+
+const adminMenu = Markup.keyboard([
   ['💰 Заработать', '📢 Рекламировать'],
   ['🎬 Смотреть рекламу', '🛒 Магазин'],
   ['👤 Мой кабинет', '📊 Статистика'],
@@ -49,6 +60,9 @@ async function updatePoints(userId, amount) {
   `, [userId, amount]);
 }
 
+// ==========================================
+// ФОНОВАЯ ПРОВЕРКА ОТПИСОК
+// ==========================================
 async function checkUnsubscribes() {
   console.log('🔄 Запущена проверка на отписки...');
   try {
@@ -108,6 +122,9 @@ async function initDB() {
   } catch (err) { console.error('❌ Ошибка БД:', err); }
 }
 
+// ==========================================
+// СТАРТ
+// ==========================================
 bot.start(async (ctx) => {
   const userId = ctx.from.id;
   const payload = ctx.startPayload; 
@@ -148,19 +165,21 @@ bot.start(async (ctx) => {
                bonusText +
                `\nВыбери действие на клавиатуре ниже 👇`;
 
+  const currentMenu = (userId === MY_ID) ? adminMenu : userMenu;
+
   try {
     if (BANNER_URL !== 'https://i.imgur.com/YOUR_IMAGE_LINK.jpg') {
-      await ctx.replyWithPhoto(BANNER_URL, { caption: text, parse_mode: 'HTML', ...mainMenu });
+      await ctx.replyWithPhoto(BANNER_URL, { caption: text, parse_mode: 'HTML', ...currentMenu });
     } else {
-      await ctx.replyWithHTML(text, mainMenu);
+      await ctx.replyWithHTML(text, currentMenu);
     }
   } catch (e) {
-    await ctx.replyWithHTML(text, mainMenu);
+    await ctx.replyWithHTML(text, currentMenu);
   }
 });
 
 // ==========================================
-// РУЧНАЯ ПРОВЕРКА ПОДПИСКИ (ДЛЯ АДМИНА)
+// РУЧНАЯ ПРОВЕРКА ПОДПИСКИ (ТОЛЬКО АДМИН)
 // ==========================================
 bot.hears('🔍 ОП (Проверка подписки)', async (ctx) => {
   if (ctx.from.id !== MY_ID) return ctx.reply('Эта функция доступна только администратору.');
@@ -191,6 +210,9 @@ bot.hears('ℹ️ Инструкция', async (ctx) => {
   ctx.replyWithHTML(text);
 });
 
+// ==========================================
+// СТАТИСТИКА
+// ==========================================
 bot.hears('📊 Статистика', async (ctx) => {
   const users = await pool.query('SELECT COUNT(*) FROM users');
   const tasksActive = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active'");
@@ -205,6 +227,9 @@ bot.hears('📊 Статистика', async (ctx) => {
   ctx.replyWithHTML(text);
 });
 
+// ==========================================
+// АДМИН-ПАНЕЛЬ
+// ==========================================
 bot.command('admin', async (ctx) => {
   if (ctx.from.id !== MY_ID) return ctx.reply('У тебя нет прав.');
   
@@ -255,6 +280,9 @@ bot.action('admin_top_users', async (ctx) => {
   ctx.replyWithHTML(text);
 });
 
+// ==========================================
+// РЕФЕРАЛЫ
+// ==========================================
 bot.hears('👥 Рефералы', async (ctx) => {
   const botInfo = await ctx.telegram.getMe();
   const link = `https://t.me/${botInfo.username}?start=${ctx.from.id}`;
@@ -262,6 +290,9 @@ bot.hears('👥 Рефералы', async (ctx) => {
   ctx.replyWithHTML(`<b>👥 Твоя реферальная ссылка:</b>\n<code>${link}</code>\n\nЗа друга дают <b>35 000 GOLD</b>. +10% от его действий!\n👤 Приглашено: <b>${refCount.rows[0].count} чел.</b>`);
 });
 
+// ==========================================
+// РЕКЛАМА (ADSGRAM)
+// ==========================================
 bot.hears('🎬 Смотреть рекламу', async (ctx) => {
   const userId = ctx.from.id;
   const userRes = await pool.query('SELECT last_action_time FROM users WHERE id = $1', [userId]);
@@ -307,6 +338,9 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
   }
 });
 
+// ==========================================
+// ЗАРАБОТАТЬ (СПИСОК КНОПОК)
+// ==========================================
 bot.hears('💰 Заработать', async (ctx) => {
   const subs = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active' AND type = 'sub' AND current_completions < max_completions");
   const views = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active' AND type = 'views' AND current_completions < max_completions");
@@ -374,6 +408,9 @@ bot.action(/^page_(\w+)_(\d+)$/, async (ctx) => {
 
 bot.action('ignore', (ctx) => ctx.answerCbQuery());
 
+// ==========================================
+// РЕКЛАМИРОВАТЬ
+// ==========================================
 bot.hears('📢 Рекламировать', async (ctx) => {
   ctx.replyWithHTML(`<b>📢 Выбери тип задания:</b>`, Markup.inlineKeyboard([
     [Markup.button.callback(`📢 Подписки (от 350 GOLD)`, 'create_sub')],
@@ -391,6 +428,9 @@ bot.action(/^create_(\w+)$/, async (ctx) => {
   await ctx.replyWithHTML(`Отправь ссылку на объект (например, <code>https://t.me/my_channel</code>).\nМинимальная цена: <b>${minPrice} GOLD</b>.`);
 });
 
+// ==========================================
+// ПРОВЕРКА ПОДПИСКИ
+// ==========================================
 bot.action(/^check_(\d+)$/, async (ctx) => {
   const taskId = ctx.match[1];
   const userId = ctx.from.id;
@@ -431,12 +471,14 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
   }
 });
 
+// ==========================================
+// ОБРАБОТКА ТЕКСТА
+// ==========================================
 bot.on('text', async (ctx, next) => {
   const messageText = ctx.message.text; 
   const userId = ctx.from.id;
   const state = userStates[userId];
 
-  // Обработка ручной проверки подписки админом
   if (state && state.action === 'admin_check_sub') {
     const parts = messageText.split(' ');
     if (parts.length !== 2) return ctx.reply('❌ Неверный формат. Отправь ссылку и ID через пробел.');
@@ -495,6 +537,9 @@ bot.on('text', async (ctx, next) => {
   return next(); 
 });
 
+// ==========================================
+// МАГАЗИН И КАБИНЕТ
+// ==========================================
 bot.hears('🛒 Магазин', async (ctx) => {
   ctx.replyWithHTML(`<b>🛒 Выбери пакет GOLD:</b>`, Markup.inlineKeyboard([
     [Markup.button.callback('🪙 180 000 GOLD = 100 ⭐', 'buy_180k')],
