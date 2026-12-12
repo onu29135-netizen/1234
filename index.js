@@ -6,18 +6,17 @@ const { Pool } = require('pg');
 // НАСТРОЙКИ БОТА
 // ==========================================
 const BOT_TOKEN = process.env.BOT_TOKEN; 
-const MY_ID = 7083450123; // <-- ТВОЙ ID
-// ВСТАВЬ СЮДА ПРЯМУЮ ССЫЛКУ НА КАРТИНКУ (заканчивается на .jpg или .png)
-const BANNER_URL = 'https://i.imgur.com/YOUR_IMAGE_LINK.jpg'; 
+const MY_ID = 7083450123; 
+const BANNER_URL = 'https://i.imgur.com/S45aJeu.jpeg'; // <-- ВСТАВЬ ПРЯМУЮ ССЫЛКУ НА КАРТИНКУ
 
 // НАСТРОЙКИ РЕКЛАМЫ ADSGRAM
-const ADSGRAM_TOKEN = '7d3318568bbe488196b0f9f12dafcd37'; 
+const ADSGRAM_TOKEN = 'ТУТ_ТВОЙ_ТОКЕН'; 
 const ADSGRAM_BLOCK_ID = '65122'; 
 
 // ССЫЛКИ
-const LINK_CHANNEL = 'https://t.me/pi_argold'; // Канал новостной
-const LINK_CHAT = 'https://t.me/piarion'; // Пиар чат
-const LINK_SUPPORT = 'https://t.me/prgoldsup'; // Тех поддержка
+const LINK_CHANNEL = 'https://t.me/pi_argold';
+const LINK_CHAT = 'https://t.me/piarion';
+const LINK_SUPPORT = 'https://t.me/prgoldsup';
 
 if (!BOT_TOKEN) {
   console.error('❌ ОШИБКА: Переменная BOT_TOKEN не найдена!');
@@ -76,7 +75,7 @@ async function initDB() {
 }
 
 // ==========================================
-// СТАРТ (С БОНУСОМ)
+// СТАРТ
 // ==========================================
 bot.start(async (ctx) => {
   const userId = ctx.from.id;
@@ -96,7 +95,7 @@ bot.start(async (ctx) => {
     if (totalUsers <= 1000) {
       await updatePoints(userId, 50000);
       await pool.query('UPDATE users SET welcome_bonus_received = TRUE WHERE id = $1', [userId]);
-      bonusText = `\n🎁 <b>Тебе начислен приветственный бонус: 50 000 GOLD!</b> (Ты в числе первых 1000!)\n`;
+      bonusText = `\n🎁 <b>Тебе начислен приветственный бонус: 50 000 GOLD!</b>\n`;
     }
   } else {
     if (!userExists.rows[0].welcome_bonus_received) {
@@ -143,12 +142,10 @@ bot.hears('🔗 Ссылки', async (ctx) => {
 bot.hears('ℹ️ Инструкция', async (ctx) => {
   const text = `<b>📚 Инструкция по работе с ботом PR GOLD</b>\n\n` +
                `💎 <b>1. Что такое GOLD?</b>\nGOLD — это внутренняя валюта бота. Она нужна для создания заданий и заработка.\n\n` +
-               `💰 <b>2. Как заработать GOLD?</b>\n• Выполняй задания в разделе «Заработать».\n• Смотри рекламу (кнопка «Смотреть рекламу»).\n• Приглашай друзей (кнопка «Рефералы»).\n\n` +
-               `📢 <b>3. Как создать задание?</b>\nНажми «Рекламировать», выбери тип (Подписки, Просмотры, Реакции, Боты), отправь ссылку и укажи цену. Бот сам проверит выполнение!\n\n` +
-               `🛒 <b>4. Где купить GOLD?</b>\nВ разделе «Магазин» ты можешь пополнить баланс за Telegram Stars.\n\n` +
-               `⚠️ <b>Важно:</b> Бот должен быть администратором в твоем канале/чате, чтобы проверять подписку!\n\n` +
-               `Если возникли вопросы — пиши в поддержку (кнопка «Ссылки»).`;
-               
+               `💰 <b>2. Как заработать GOLD?</b>\n• Выполняй задания в разделе «Заработать».\n• Смотри рекламу.\n• Приглашай друзей.\n\n` +
+               `📢 <b>3. Как создать задание?</b>\nНажми «Рекламировать», выбери тип, отправь ссылку и укажи цену.\n\n` +
+               `🛒 <b>4. Где купить GOLD?</b>\nВ разделе «Магазин» за Telegram Stars.\n\n` +
+               `⚠️ <b>Важно:</b> Бот должен быть администратором в твоем канале!`;
   ctx.replyWithHTML(text);
 });
 
@@ -166,7 +163,6 @@ bot.hears('📊 Статистика', async (ctx) => {
                `📋 Активных заданий: <b>${tasksActive.rows[0].count}</b>\n` +
                `✅ Выполнено заданий: <b>${tasksDone.rows[0].count}</b>\n` +
                `💰 Всего GOLD в системе: <b>${parseInt(totalGOLD.rows[0].sum || 0).toLocaleString()}</b>`;
-               
   ctx.replyWithHTML(text);
 });
 
@@ -226,7 +222,7 @@ bot.hears('👥 Рефералы', async (ctx) => {
 });
 
 // ==========================================
-// РЕКЛАМА (ADSGRAM)
+// РЕКЛАМА
 // ==========================================
 bot.hears('🎬 Смотреть рекламу', async (ctx) => {
   const userId = ctx.from.id;
@@ -244,9 +240,7 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
     const response = await fetch(`https://api.adsgram.ai/advbot?tgid=${userId}&blockid=${ADSGRAM_BLOCK_ID}&language=ru&token=${ADSGRAM_TOKEN}`);
     const data = await response.json();
 
-    if (!data || !data.text_html) {
-      return ctx.reply('😔 Сейчас нет доступной рекламы. Попробуй позже!');
-    }
+    if (!data || !data.text_html) return ctx.reply('😔 Сейчас нет доступной рекламы. Попробуй позже!');
 
     await pool.query('UPDATE users SET last_action_time = $1 WHERE id = $2', [now, userId]);
 
@@ -256,17 +250,9 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
     ]);
 
     if (data.image_url) {
-      await ctx.replyWithPhoto(data.image_url, {
-        caption: data.text_html,
-        parse_mode: 'HTML',
-        protect_content: true,
-        ...keyboard
-      });
+      await ctx.replyWithPhoto(data.image_url, { caption: data.text_html, parse_mode: 'HTML', protect_content: true, ...keyboard });
     } else {
-      await ctx.replyWithHTML(data.text_html, {
-        protect_content: true,
-        ...keyboard
-      });
+      await ctx.replyWithHTML(data.text_html, { protect_content: true, ...keyboard });
     }
 
     const AD_REWARD = 2000;
@@ -275,14 +261,10 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
     await pool.query("INSERT INTO user_history (user_id, action_type, amount) VALUES ($1, 'ad_view', $2)", [userId, AD_REWARD]);
     
     const user = await pool.query("SELECT referrer_id FROM users WHERE id = $1", [userId]);
-    if (user.rows[0].referrer_id) {
-      await updatePoints(user.rows[0].referrer_id, Math.floor(AD_REWARD * 0.1));
-    }
+    if (user.rows[0].referrer_id) await updatePoints(user.rows[0].referrer_id, Math.floor(AD_REWARD * 0.1));
 
     await ctx.replyWithHTML(`✅ <b>Реклама просмотрена!</b>\nТебе начислено <code>${AD_REWARD} GOLD</code>.\nСледующая через 15 минут.`);
-
   } catch (error) {
-    console.error('AdsGram Error:', error);
     await ctx.reply('⚠️ Ошибка при загрузке рекламы. Попробуй позже.');
   }
 });
@@ -343,7 +325,7 @@ bot.action(/^create_(\w+)$/, async (ctx) => {
 });
 
 // ==========================================
-// РЕАЛЬНАЯ ПРОВЕРКА ПОДПИСКИ
+// ПРОВЕРКА ПОДПИСКИ
 // ==========================================
 bot.action(/^check_(\d+)$/, async (ctx) => {
   const taskId = ctx.match[1];
@@ -376,9 +358,7 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
     await pool.query("INSERT INTO user_history (user_id, action_type, amount) VALUES ($1, 'task', $2)", [userId, task.price]);
 
     const user = await pool.query("SELECT referrer_id FROM users WHERE id = $1", [userId]);
-    if (user.rows[0].referrer_id) {
-      await updatePoints(user.rows[0].referrer_id, Math.floor(task.price * 0.1));
-    }
+    if (user.rows[0].referrer_id) await updatePoints(user.rows[0].referrer_id, Math.floor(task.price * 0.1));
 
     await ctx.answerCbQuery(`✅ Выполнено! +${task.price} GOLD`);
     await ctx.editMessageReplyMarkup({ inline_keyboard: [] });
@@ -388,7 +368,7 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
 });
 
 // ==========================================
-// ОБРАБОТКА ТЕКСТА
+// ОБРАБОТКА ТЕКСТА (ИСПРАВЛЕНА)
 // ==========================================
 bot.on('text', async (ctx, next) => {
   const messageText = ctx.message.text; 
@@ -400,12 +380,7 @@ bot.on('text', async (ctx, next) => {
     return next();
   }
   
-  if (state && state.action === 'creating') {
-    if (!messageText.includes('t.me/')) return ctx.replyWithHTML('❌ Это не ссылка.');
-    userStates[userId].link = messageText;
-    return ctx.replyWithHTML(`Сколько GOLD за 1 выполнение? (Минимум <b>${state.minPrice}</b>):`);
-  }
-
+  // Если ждем цену
   if (state && state.link && !state.price) {
     const price = parseInt(messageText);
     if (isNaN(price) || price < state.minPrice) return ctx.replyWithHTML(`❌ Минимум ${state.minPrice} GOLD.`);
@@ -413,6 +388,7 @@ bot.on('text', async (ctx, next) => {
     return ctx.replyWithHTML(`Сколько человек должно выполнить? (Минимум <b>10</b>):`);
   }
 
+  // Если ждем количество
   if (state && state.price && !state.max_comp) {
     const maxComp = parseInt(messageText);
     if (isNaN(maxComp) || maxComp < 10) return ctx.replyWithHTML(`❌ Минимум 10 выполнений.`);
@@ -427,6 +403,14 @@ bot.on('text', async (ctx, next) => {
     delete userStates[userId]; 
     return ctx.replyWithHTML(`✅ <b>Задание создано!</b>\nСписано <code>${totalCost} GOLD</code>.`, mainMenu);
   }
+
+  // Если ждем ссылку (но только если мы в процессе создания)
+  if (state && state.action === 'creating') {
+    if (!messageText.includes('t.me/')) return ctx.replyWithHTML('❌ Это не ссылка.');
+    userStates[userId].link = messageText;
+    return ctx.replyWithHTML(`Сколько GOLD за 1 выполнение? (Минимум <b>${state.minPrice}</b>):`);
+  }
+  
   return next(); 
 });
 
