@@ -5,7 +5,7 @@ const { Pool } = require('pg');
 // ==========================================
 // ВСТАВЬ СВОИ ДАННЫЕ ЗДЕСЬ:
 // ==========================================
-const BOT_TOKEN = process.env.BOT_TOKEN || '8366096013:AAFHls0bHTZLvoQEkzX5YtBD7Vb9w_BpTfI';
+const BOT_TOKEN = process.env.BOT_TOKEN || '8366096013:AAH1S1NceTeuIq2rrBXsBN3NKH53paYyrIM';
 const TARGET_CHAT_ID = process.env.TARGET_CHAT_ID || '@piarion'; 
 const MY_ID = 7083450123; // <-- ВСТАВЬ СЮДА СВОЙ ID В TELEGRAM
 // ==========================================
