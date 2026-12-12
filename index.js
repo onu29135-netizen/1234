@@ -3,12 +3,17 @@ const http = require('http');
 const { Pool } = require('pg');
 
 // ==========================================
-// ВСТАВЬ СВОИ ДАННЫЕ ЗДЕСЬ:
+// НАСТРОЙКИ
 // ==========================================
-const BOT_TOKEN = process.env.BOT_TOKEN || '8366096013:AAF2aFfvpVKiZoPTkCbmU84dPbTQB7kxc4g';
-const TARGET_CHAT_ID = process.env.TARGET_CHAT_ID || '@piarion'; 
+// Бот будет брать токен ТОЛЬКО из переменных Railway, 
+// чтобы избежать конфликтов со старым токеном в коде.
+const BOT_TOKEN = process.env.BOT_TOKEN; 
 const MY_ID = 7083450123; // <-- ВСТАВЬ СЮДА СВОЙ ID В TELEGRAM
-// ==========================================
+
+if (!BOT_TOKEN) {
+  console.error('❌ ОШИБКА: Переменная BOT_TOKEN не найдена в Railway!');
+  process.exit(1);
+}
 
 const MIN_PRICES = { sub: 350, views: 50, reactions: 100, bot: 350 };
 const bot = new Telegraf(BOT_TOKEN);
@@ -98,8 +103,6 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
   const userRes = await pool.query('SELECT last_action_time FROM users WHERE id = $1', [userId]);
   const lastAction = parseInt(userRes.rows[0].last_action_time);
   const now = Date.now();
-  
-  // Кулдаун: 15 минут (900 000 миллисекунд)
   const COOLDOWN = 15 * 60 * 1000; 
 
   if (now - lastAction < COOLDOWN) {
@@ -111,12 +114,11 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
   const msg = await ctx.reply('🎬 Загрузка рекламы... Пожалуйста, подожди 5 секунд.');
 
   setTimeout(async () => {
-    const AD_REWARD = 2000; // <-- Изменено на 2000 GOLD
+    const AD_REWARD = 2000;
     await updatePoints(userId, AD_REWARD);
     await pool.query('UPDATE users SET ad_views_count = ad_views_count + 1 WHERE id = $1', [userId]);
     await pool.query("INSERT INTO user_history (user_id, action_type, amount) VALUES ($1, 'ad_view', $2)", [userId, AD_REWARD]);
     
-    // Бонус рефереру за просмотр (10%)
     const user = await pool.query("SELECT referrer_id FROM users WHERE id = $1", [userId]);
     if (user.rows[0].referrer_id) {
       const refBonus = Math.floor(AD_REWARD * 0.1);
