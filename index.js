@@ -7,7 +7,7 @@ const { Pool } = require('pg');
 // ==========================================
 const BOT_TOKEN = process.env.BOT_TOKEN || '8366096013:AAFHls0bHTZLvoQEkzX5YtBD7Vb9w_BpTfI';
 const TARGET_CHAT_ID = process.env.TARGET_CHAT_ID || '@piarion'; 
-const MY_ID = 7083450123; // <-- ВСТАВЬ СЮДА СВОЙ ID В TELEGRAM (без @)
+const MY_ID = 7083450123; // <-- ВСТАВЬ СЮДА СВОЙ ID В TELEGRAM
 // ==========================================
 
 const MIN_PRICES = { sub: 350, views: 50, reactions: 100, bot: 350 };
@@ -40,8 +40,9 @@ async function initDB() {
   try {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS users (
-        id BIGINT PRIMARY KEY, points BIGINT DEFAULT 0, referrer_id BIGINT DEFAULT NULL, last_action_time BIGINT DEFAULT 0
+        id BIGINT PRIMARY KEY, points BIGINT DEFAULT 0, referrer_id BIGINT DEFAULT NULL, last_action_time BIGINT DEFAULT 0, ad_views_count INT DEFAULT 0
       );
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS ad_views_count INT DEFAULT 0;
       CREATE TABLE IF NOT EXISTS tasks (
         id SERIAL PRIMARY KEY, creator_id BIGINT, link TEXT, price BIGINT, status TEXT DEFAULT 'active'
       );
@@ -87,6 +88,51 @@ bot.hears('👥 Рефералы', async (ctx) => {
   const link = `https://t.me/${botInfo.username}?start=${ctx.from.id}`;
   const refCount = await pool.query('SELECT COUNT(*) FROM users WHERE referrer_id = $1', [ctx.from.id]);
   ctx.reply(`👥 Твоя ссылка:\n${link}\n\nЗа друга дают 35 000 GOLD. +10% от его действий!\nПриглашено: ${refCount.rows[0].count} чел.`);
+});
+
+// ==========================================
+// ЗАРАБОТОК ЗА РЕКЛАМУ (2000 GOLD, КД 15 МИНУТ)
+// ==========================================
+bot.hears('🎬 Смотреть рекламу', async (ctx) => {
+  const userId = ctx.from.id;
+  const userRes = await pool.query('SELECT last_action_time FROM users WHERE id = $1', [userId]);
+  const lastAction = parseInt(userRes.rows[0].last_action_time);
+  const now = Date.now();
+  
+  // Кулдаун: 15 минут (900 000 миллисекунд)
+  const COOLDOWN = 15 * 60 * 1000; 
+
+  if (now - lastAction < COOLDOWN) {
+    const timeLeft = Math.ceil((COOLDOWN - (now - lastAction)) / 60000);
+    return ctx.reply(`⏳ Следующая реклама будет доступна через ${timeLeft} мин.`);
+  }
+
+  await pool.query('UPDATE users SET last_action_time = $1 WHERE id = $2', [now, userId]);
+  const msg = await ctx.reply('🎬 Загрузка рекламы... Пожалуйста, подожди 5 секунд.');
+
+  setTimeout(async () => {
+    const AD_REWARD = 2000; // <-- Изменено на 2000 GOLD
+    await updatePoints(userId, AD_REWARD);
+    await pool.query('UPDATE users SET ad_views_count = ad_views_count + 1 WHERE id = $1', [userId]);
+    await pool.query("INSERT INTO user_history (user_id, action_type, amount) VALUES ($1, 'ad_view', $2)", [userId, AD_REWARD]);
+    
+    // Бонус рефереру за просмотр (10%)
+    const user = await pool.query("SELECT referrer_id FROM users WHERE id = $1", [userId]);
+    if (user.rows[0].referrer_id) {
+      const refBonus = Math.floor(AD_REWARD * 0.1);
+      await updatePoints(user.rows[0].referrer_id, refBonus);
+    }
+
+    await ctx.telegram.editMessageText(
+      ctx.chat.id, msg.message_id, null, 
+      `✅ Реклама просмотрена! Тебе начислено ${AD_REWARD} GOLD.\nСледующая через 15 минут.`
+    );
+  }, 5000);
+});
+
+bot.action('watch_ad', async (ctx) => {
+  await ctx.answerCbQuery();
+  await ctx.reply('Нажми кнопку «🎬 Смотреть рекламу» в главном меню!', mainMenu);
 });
 
 // ==========================================
