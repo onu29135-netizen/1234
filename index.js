@@ -3,11 +3,17 @@ const http = require('http');
 const { Pool } = require('pg');
 
 // ==========================================
-// НАСТРОЙКИ
+// НАСТРОЙКИ БОТА
 // ==========================================
 const BOT_TOKEN = process.env.BOT_TOKEN; 
 const MY_ID = 7083450123; // <-- ВСТАВЬ СЮДА СВОЙ ID В TELEGRAM
 const BANNER_URL = 'https://imgur.com/a/8HviZH4'; // <-- ВСТАВЬ ССЫЛКУ НА КАРТИНКУ
+
+// ==========================================
+// НАСТРОЙКИ РЕКЛАМЫ ADSGRAM
+// ==========================================
+const ADSGRAM_TOKEN = '7d3318568bbe488196b0f9f12dafcd37'; // <-- Вставь свой токен из профиля AdsGram
+const ADSGRAM_BLOCK_ID = '65122'; // <-- Вставь только цифры ID блока
 
 if (!BOT_TOKEN) {
   console.error('❌ ОШИБКА: Переменная BOT_TOKEN не найдена!');
@@ -168,7 +174,7 @@ bot.hears('👥 Рефералы', async (ctx) => {
 });
 
 // ==========================================
-// РЕКЛАМА
+// РЕКЛАМА (ADSGRAM)
 // ==========================================
 bot.hears('🎬 Смотреть рекламу', async (ctx) => {
   const userId = ctx.from.id;
@@ -182,10 +188,35 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
     return ctx.replyWithHTML(`⏳ <b>Подожди!</b> Следующая реклама будет доступна через <b>${timeLeft} мин.</b>`);
   }
 
-  await pool.query('UPDATE users SET last_action_time = $1 WHERE id = $2', [now, userId]);
-  const msg = await ctx.replyWithHTML(`🎬 <i>Загрузка рекламы... Пожалуйста, подожди 5 секунд.</i>`);
+  try {
+    const response = await fetch(`https://api.adsgram.ai/advbot?tgid=${userId}&blockid=${ADSGRAM_BLOCK_ID}&language=ru&token=${ADSGRAM_TOKEN}`);
+    const data = await response.json();
 
-  setTimeout(async () => {
+    if (!data || !data.text_html) {
+      return ctx.reply('😔 Сейчас нет доступной рекламы. Попробуй позже!');
+    }
+
+    await pool.query('UPDATE users SET last_action_time = $1 WHERE id = $2', [now, userId]);
+
+    const keyboard = Markup.inlineKeyboard([
+      [Markup.button.url(data.button_name || 'Перейти', data.click_url)],
+      [Markup.button.url(data.button_reward_name || 'Получить награду', data.reward_url)]
+    ]);
+
+    if (data.image_url) {
+      await ctx.replyWithPhoto(data.image_url, {
+        caption: data.text_html,
+        parse_mode: 'HTML',
+        protect_content: true,
+        ...keyboard
+      });
+    } else {
+      await ctx.replyWithHTML(data.text_html, {
+        protect_content: true,
+        ...keyboard
+      });
+    }
+
     const AD_REWARD = 2000;
     await updatePoints(userId, AD_REWARD);
     await pool.query('UPDATE users SET ad_views_count = ad_views_count + 1 WHERE id = $1', [userId]);
@@ -196,12 +227,12 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
       await updatePoints(user.rows[0].referrer_id, Math.floor(AD_REWARD * 0.1));
     }
 
-    await ctx.telegram.editMessageText(
-      ctx.chat.id, msg.message_id, null, 
-      `✅ <b>Реклама просмотрена!</b>\nТебе начислено <code>${AD_REWARD} GOLD</code>.\nСледующая через 15 минут.`,
-      { parse_mode: 'HTML' }
-    );
-  }, 5000);
+    await ctx.replyWithHTML(`✅ <b>Реклама просмотрена!</b>\nТебе начислено <code>${AD_REWARD} GOLD</code>.\nСледующая через 15 минут.`);
+
+  } catch (error) {
+    console.error('AdsGram Error:', error);
+    await ctx.reply('⚠️ Ошибка при загрузке рекламы. Попробуй позже.');
+  }
 });
 
 // ==========================================
@@ -305,14 +336,13 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
 });
 
 // ==========================================
-// ОБРАБОТКА ТЕКСТА (ИСПРАВЛЕНА)
+// ОБРАБОТКА ТЕКСТА
 // ==========================================
 bot.on('text', async (ctx, next) => {
-  const messageText = ctx.message.text; // <-- Изменил имя переменной, чтобы не было конфликта
+  const messageText = ctx.message.text; 
   const userId = ctx.from.id;
   const state = userStates[userId];
 
-  // Если пользователь нажал кнопку меню, пропускаем дальше
   const menuButtons = ['💰 Заработать', '📢 Рекламировать', '🎬 Смотреть рекламу', '🛒 Магазин', '👤 Мой кабинет', '📊 Статистика', '🔍 ОП (Проверка подписки)', '👥 Рефералы', 'ℹ️ Инструкция'];
   if (menuButtons.includes(messageText)) {
     return next();
