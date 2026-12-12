@@ -7,7 +7,7 @@ const { Pool } = require('pg');
 // ==========================================
 const BOT_TOKEN = process.env.BOT_TOKEN; 
 const MY_ID = 7083450123; 
-const BANNER_URL = 'https://i.imgur.com/S45aJeu.jpeg'; // <-- ВСТАВЬ ПРЯМУЮ ССЫЛКУ НА КАРТИНКУ
+const BANNER_URL = 'https://i.imgur.com/S45aJeu.jpeg'; // <-- Твоя картинка
 
 // НАСТРОЙКИ РЕКЛАМЫ ADSGRAM
 const ADSGRAM_TOKEN = 'ТУТ_ТВОЙ_ТОКЕН'; 
@@ -49,6 +49,40 @@ async function updatePoints(userId, amount) {
   `, [userId, amount]);
 }
 
+// ==========================================
+// ФОНОВАЯ ПРОВЕРКА ОТПИСОК (РАЗ В СУТКИ)
+// ==========================================
+async function checkUnsubscribes() {
+  console.log('🔄 Запущена проверка на отписки...');
+  try {
+    const res = await pool.query(`
+      SELECT ut.id as ut_id, ut.user_id, ut.task_id, t.link, t.price 
+      FROM user_tasks ut
+      JOIN tasks t ON ut.task_id = t.id
+      WHERE ut.completed_at > NOW() - INTERVAL '10 days'
+    `);
+
+    for (const row of res.rows) {
+      try {
+        const chatUsername = '@' + row.link.replace('https://t.me/', '').replace('t.me/', '').split('/')[0];
+        const chatMember = await bot.telegram.getChatMember(chatUsername, row.user_id);
+        
+        if (['left', 'kicked'].includes(chatMember.status)) {
+          await updatePoints(row.user_id, -row.price);
+          await pool.query("INSERT INTO user_history (user_id, action_type, amount) VALUES ($1, 'unsubscribe_penalty', $2)", [row.user_id, -row.price]);
+          await pool.query("DELETE FROM user_tasks WHERE id = $1", [row.ut_id]);
+          
+          await bot.telegram.sendMessage(row.user_id, `⚠️ <b>Внимание!</b>\nВы отписались от канала <a href="${row.link}">${row.link}</a> раньше 10 дней. С вашего баланса списано <b>${row.price} GOLD</b>.`, { parse_mode: 'HTML' });
+        }
+      } catch (e) {
+        // Если бот не админ или ошибка, пропускаем
+      }
+    }
+  } catch (err) {
+    console.error('Ошибка при проверке отписок:', err);
+  }
+}
+
 async function initDB() {
   try {
     await pool.query(`
@@ -64,13 +98,18 @@ async function initDB() {
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS max_completions BIGINT DEFAULT 10;
       ALTER TABLE tasks ADD COLUMN IF NOT EXISTS current_completions BIGINT DEFAULT 0;
       CREATE TABLE IF NOT EXISTS user_tasks (
-        id SERIAL PRIMARY KEY, user_id BIGINT, task_id BIGINT, UNIQUE(user_id, task_id)
+        id SERIAL PRIMARY KEY, user_id BIGINT, task_id BIGINT, completed_at TIMESTAMP DEFAULT NOW(), UNIQUE(user_id, task_id)
       );
+      ALTER TABLE user_tasks ADD COLUMN IF NOT EXISTS completed_at TIMESTAMP DEFAULT NOW();
       CREATE TABLE IF NOT EXISTS user_history (
         id SERIAL PRIMARY KEY, user_id BIGINT, action_type TEXT, amount BIGINT, created_at TIMESTAMP DEFAULT NOW()
       );
     `);
     console.log('✅ База данных инициализирована!');
+    
+    setInterval(checkUnsubscribes, 24 * 60 * 60 * 1000);
+    setTimeout(checkUnsubscribes, 10000);
+    
   } catch (err) { console.error('❌ Ошибка БД:', err); }
 }
 
@@ -95,7 +134,7 @@ bot.start(async (ctx) => {
     if (totalUsers <= 1000) {
       await updatePoints(userId, 50000);
       await pool.query('UPDATE users SET welcome_bonus_received = TRUE WHERE id = $1', [userId]);
-      bonusText = `\n🎁 <b>Тебе начислен приветственный бонус: 50 000 GOLD!</b>\n`;
+      bonusText = `\n🎁 <b>Тебе начислен приветственный бонус: 50 000 GOLD!</b> (Ты в числе первых 1000!)\n`;
     }
   } else {
     if (!userExists.rows[0].welcome_bonus_received) {
@@ -143,9 +182,9 @@ bot.hears('ℹ️ Инструкция', async (ctx) => {
   const text = `<b>📚 Инструкция по работе с ботом PR GOLD</b>\n\n` +
                `💎 <b>1. Что такое GOLD?</b>\nGOLD — это внутренняя валюта бота. Она нужна для создания заданий и заработка.\n\n` +
                `💰 <b>2. Как заработать GOLD?</b>\n• Выполняй задания в разделе «Заработать».\n• Смотри рекламу.\n• Приглашай друзей.\n\n` +
-               `📢 <b>3. Как создать задание?</b>\nНажми «Рекламировать», выбери тип, отправь ссылку и укажи цену.\n\n` +
+               `📢 <b>3. Как создать задание?</b>\nНажми «Рекламировать», выбери тип, отправь ссылку и укажи цену. Бот сам проверит подписку. Убедись, что бот админ в твоем канале!\n\n` +
                `🛒 <b>4. Где купить GOLD?</b>\nВ разделе «Магазин» за Telegram Stars.\n\n` +
-               `⚠️ <b>Важно:</b> Бот должен быть администратором в твоем канале!`;
+               `⚠️ <b>Важно (Правило 10 дней):</b>\nВыполняя задание на подписку, вы обязуетесь оставаться подписанным на канал <b>минимум 10 дней</b>.\nЕсли бот обнаружит, что вы отписались раньше срока, с вашего баланса будет списана сумма награды за это задание, а задание будет удалено.`;
   ctx.replyWithHTML(text);
 });
 
@@ -176,7 +215,8 @@ bot.command('admin', async (ctx) => {
   const adminMenu = Markup.inlineKeyboard([
     [Markup.button.callback('🎁 Выдать себе 1 000 000 GOLD', 'admin_give_money')],
     [Markup.button.callback('📋 Все задания', 'admin_all_tasks')],
-    [Markup.button.callback('👥 Топ юзеров', 'admin_top_users')]
+    [Markup.button.callback('👥 Топ юзеров', 'admin_top_users')],
+    [Markup.button.callback('🚫 Проверить отписки', 'admin_check_subs')]
   ]);
   
   ctx.replyWithHTML(`<b>👑 Админ-панель</b>\n\n👥 Юзеров в базе: <b>${totalUsers.rows[0].count}</b>`, adminMenu);
@@ -186,6 +226,13 @@ bot.action('admin_give_money', async (ctx) => {
   if (ctx.from.id !== MY_ID) return ctx.answerCbQuery('Нет прав.');
   await updatePoints(MY_ID, 1000000);
   await ctx.answerCbQuery('✅ Начислено 1 000 000 GOLD');
+});
+
+bot.action('admin_check_subs', async (ctx) => {
+  if (ctx.from.id !== MY_ID) return ctx.answerCbQuery('Нет прав.');
+  await ctx.answerCbQuery('🔄 Проверка запущена...');
+  await checkUnsubscribes();
+  await ctx.reply('✅ Проверка отписок завершена. Смотрите логи Railway.');
 });
 
 bot.action('admin_all_tasks', async (ctx) => {
@@ -270,7 +317,7 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
 });
 
 // ==========================================
-// ЗАРАБОТАТЬ (СПИСОК КНОПОК И ПАГИНАЦИЯ)
+// ЗАРАБОТАТЬ (СПИСОК КНОПОК)
 // ==========================================
 bot.hears('💰 Заработать', async (ctx) => {
   const subs = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active' AND type = 'sub' AND current_completions < max_completions");
@@ -528,5 +575,4 @@ bot.on('successful_payment', async (ctx) => {
 initDB().then(() => {
   bot.launch().then(() => console.log('✅ Бот запущен!'));
   const PORT = process.env.PORT || 3000;
-  http.createServer((req, res) => { res.writeHead(200); res.end('Bot is alive!\n'); }).listen(PORT, () => console.log(`✅ Сервер на порту ${PORT}`));
-});
+  http.createServer((
