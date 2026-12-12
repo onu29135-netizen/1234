@@ -7,7 +7,7 @@ const { Pool } = require('pg');
 // ==========================================
 const BOT_TOKEN = process.env.BOT_TOKEN; 
 const MY_ID = 7083450123; // <-- ВСТАВЬ СЮДА СВОЙ ID В TELEGRAM
-const BANNER_URL = 'https://imgur.com/a/8HviZH4; // <-- ВСТАВЬ ССЫЛКУ НА КАРТИНКУ СЮДА
+const BANNER_URL = 'https://imgur.com/a/8HviZH4'; // <-- ВСТАВЬ ССЫЛКУ НА КАРТИНКУ СЮДА
 
 if (!BOT_TOKEN) {
   console.error('❌ ОШИБКА: Переменная BOT_TOKEN не найдена!');
