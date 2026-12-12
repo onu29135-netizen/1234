@@ -75,7 +75,7 @@ async function initDB() {
 }
 
 // ==========================================
-// СТАРТ
+// СТАРТ (С БОНУСОМ)
 // ==========================================
 bot.start(async (ctx) => {
   const userId = ctx.from.id;
@@ -222,7 +222,7 @@ bot.hears('👥 Рефералы', async (ctx) => {
 });
 
 // ==========================================
-// РЕКЛАМА
+// РЕКЛАМА (ADSGRAM)
 // ==========================================
 bot.hears('🎬 Смотреть рекламу', async (ctx) => {
   const userId = ctx.from.id;
@@ -270,7 +270,7 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
 });
 
 // ==========================================
-// ЗАРАБОТАТЬ
+// ЗАРАБОТАТЬ (СПИСОК КНОПОК И ПАГИНАЦИЯ)
 // ==========================================
 bot.hears('💰 Заработать', async (ctx) => {
   const subs = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active' AND type = 'sub' AND current_completions < max_completions");
@@ -285,24 +285,59 @@ bot.hears('💰 Заработать', async (ctx) => {
   ]));
 });
 
+async function showTasksList(ctx, type, page = 0) {
+  const limit = 10; 
+  const offset = page * limit;
+
+  const res = await pool.query(
+    "SELECT * FROM tasks WHERE status = 'active' AND type = $1 AND current_completions < max_completions LIMIT $2 OFFSET $3",
+    [type, limit, offset]
+  );
+  const totalRes = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active' AND type = $1 AND current_completions < max_completions", [type]);
+  const totalTasks = parseInt(totalRes.rows[0].count);
+  const totalPages = Math.ceil(totalTasks / limit);
+
+  if (res.rows.length === 0) return ctx.replyWithHTML('😔 <b>В этом разделе пока нет заданий.</b>');
+
+  const buttons = [];
+  res.rows.forEach(task => {
+    buttons.push([
+      Markup.button.url(`💲 +${task.price} | Подписаться`, task.link),
+      Markup.button.callback(`🔄 Проверить`, `check_${task.id}`)
+    ]);
+  });
+
+  if (totalPages > 1) {
+    const paginationRow = [];
+    if (page > 0) paginationRow.push(Markup.button.callback('⬅️', `page_${type}_${page - 1}`));
+    paginationRow.push(Markup.button.callback(`${page + 1} / ${totalPages}`, 'ignore'));
+    if (page < totalPages - 1) paginationRow.push(Markup.button.callback('➡️', `page_${type}_${page + 1}`));
+    buttons.push(paginationRow);
+  }
+
+  const text = `📋 <b>Доступные задания (${totalTasks}):</b>\nВыбери задание, подпишись и нажми «Проверить»:`;
+
+  if (ctx.callbackQuery) {
+    await ctx.editMessageText(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard(buttons) });
+  } else {
+    await ctx.replyWithHTML(text, Markup.inlineKeyboard(buttons));
+  }
+}
+
 bot.action(/^tasks_(\w+)$/, async (ctx) => {
   await ctx.answerCbQuery();
   const type = ctx.match[1];
-  const res = await pool.query("SELECT * FROM tasks WHERE status = 'active' AND type = $1 AND current_completions < max_completions LIMIT 5", [type]);
-  
-  if (res.rows.length === 0) return ctx.replyWithHTML('😔 <b>В этом разделе пока нет заданий.</b>');
-  
-  for (const task of res.rows) {
-    const taskText = `<b>📋 Задание #${task.id}</b>\n\n` +
-                 `🔗 Ссылка: <a href="${task.link}">Перейти</a>\n` +
-                 `💰 Награда: <code>${task.price} GOLD</code>`;
-                 
-    await ctx.replyWithHTML(taskText, Markup.inlineKeyboard([
-      [Markup.button.url('🔗 Выполнить', task.link)],
-      [Markup.button.callback('✅ Проверить', `check_${task.id}`)]
-    ]));
-  }
+  await showTasksList(ctx, type, 0);
 });
+
+bot.action(/^page_(\w+)_(\d+)$/, async (ctx) => {
+  await ctx.answerCbQuery();
+  const type = ctx.match[1];
+  const page = parseInt(ctx.match[2]);
+  await showTasksList(ctx, type, page);
+});
+
+bot.action('ignore', (ctx) => ctx.answerCbQuery());
 
 // ==========================================
 // РЕКЛАМИРОВАТЬ
@@ -368,7 +403,7 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
 });
 
 // ==========================================
-// ОБРАБОТКА ТЕКСТА (ИСПРАВЛЕНА)
+// ОБРАБОТКА ТЕКСТА
 // ==========================================
 bot.on('text', async (ctx, next) => {
   const messageText = ctx.message.text; 
@@ -380,7 +415,6 @@ bot.on('text', async (ctx, next) => {
     return next();
   }
   
-  // Если ждем цену
   if (state && state.link && !state.price) {
     const price = parseInt(messageText);
     if (isNaN(price) || price < state.minPrice) return ctx.replyWithHTML(`❌ Минимум ${state.minPrice} GOLD.`);
@@ -388,7 +422,6 @@ bot.on('text', async (ctx, next) => {
     return ctx.replyWithHTML(`Сколько человек должно выполнить? (Минимум <b>10</b>):`);
   }
 
-  // Если ждем количество
   if (state && state.price && !state.max_comp) {
     const maxComp = parseInt(messageText);
     if (isNaN(maxComp) || maxComp < 10) return ctx.replyWithHTML(`❌ Минимум 10 выполнений.`);
@@ -404,7 +437,6 @@ bot.on('text', async (ctx, next) => {
     return ctx.replyWithHTML(`✅ <b>Задание создано!</b>\nСписано <code>${totalCost} GOLD</code>.`, mainMenu);
   }
 
-  // Если ждем ссылку (но только если мы в процессе создания)
   if (state && state.action === 'creating') {
     if (!messageText.includes('t.me/')) return ctx.replyWithHTML('❌ Это не ссылка.');
     userStates[userId].link = messageText;
