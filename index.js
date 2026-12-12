@@ -7,7 +7,7 @@ const { Pool } = require('pg');
 // ==========================================
 const BOT_TOKEN = process.env.BOT_TOKEN; 
 const MY_ID = 7083450123; 
-const BANNER_URL = 'https://i.imgur.com/S45aJeu.jpeg'; // <-- Твоя картинка
+const BANNER_URL = 'https://i.imgur.com/S45aJeu.jpeg'; // Твоя картинка
 
 // НАСТРОЙКИ РЕКЛАМЫ ADSGRAM
 const ADSGRAM_TOKEN = 'ТУТ_ТВОЙ_ТОКЕН'; 
@@ -75,7 +75,7 @@ async function checkUnsubscribes() {
           await bot.telegram.sendMessage(row.user_id, `⚠️ <b>Внимание!</b>\nВы отписались от канала <a href="${row.link}">${row.link}</a> раньше 10 дней. С вашего баланса списано <b>${row.price} GOLD</b>.`, { parse_mode: 'HTML' });
         }
       } catch (e) {
-        // Если бот не админ или ошибка, пропускаем
+        // Пропускаем ошибки, если бот не админ
       }
     }
   } catch (err) {
@@ -575,4 +575,5 @@ bot.on('successful_payment', async (ctx) => {
 initDB().then(() => {
   bot.launch().then(() => console.log('✅ Бот запущен!'));
   const PORT = process.env.PORT || 3000;
-  http.createServer((
+  http.createServer((req, res) => { res.writeHead(200); res.end('Bot is alive!\n'); }).listen(PORT, () => console.log(`✅ Сервер на порту ${PORT}`));
+});
