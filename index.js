@@ -95,7 +95,7 @@ bot.start(async (ctx) => {
 });
 
 // ==========================================
-// СТАТИСТИКА (Пункт 3)
+// СТАТИСТИКА
 // ==========================================
 bot.hears('📊 Статистика', async (ctx) => {
   const users = await pool.query('SELECT COUNT(*) FROM users');
@@ -113,7 +113,7 @@ bot.hears('📊 Статистика', async (ctx) => {
 });
 
 // ==========================================
-// АДМИН-ПАНЕЛЬ (Пункт 4)
+// АДМИН-ПАНЕЛЬ
 // ==========================================
 bot.command('admin', async (ctx) => {
   if (ctx.from.id !== MY_ID) return ctx.reply('У тебя нет прав.');
@@ -228,11 +228,11 @@ bot.action(/^tasks_(\w+)$/, async (ctx) => {
   if (res.rows.length === 0) return ctx.replyWithHTML('😔 <b>В этом разделе пока нет заданий.</b>');
   
   for (const task of res.rows) {
-    const text = `<b>📋 Задание #${task.id}</b>\n\n` +
+    const taskText = `<b>📋 Задание #${task.id}</b>\n\n` +
                  `🔗 Ссылка: <a href="${task.link}">Перейти</a>\n` +
                  `💰 Награда: <code>${task.price} GOLD</code>`;
                  
-    await ctx.replyWithHTML(text, Markup.inlineKeyboard([
+    await ctx.replyWithHTML(taskText, Markup.inlineKeyboard([
       [Markup.button.url('🔗 Выполнить', task.link)],
       [Markup.button.callback('✅ Проверить', `check_${task.id}`)]
     ]));
@@ -260,7 +260,7 @@ bot.action(/^create_(\w+)$/, async (ctx) => {
 });
 
 // ==========================================
-// РЕАЛЬНАЯ ПРОВЕРКА ПОДПИСКИ (Пункт 2)
+// РЕАЛЬНАЯ ПРОВЕРКА ПОДПИСКИ
 // ==========================================
 bot.action(/^check_(\d+)$/, async (ctx) => {
   const taskId = ctx.match[1];
@@ -273,10 +273,8 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
   const doneCheck = await pool.query("SELECT * FROM user_tasks WHERE user_id = $1 AND task_id = $2", [userId, taskId]);
   if (doneCheck.rows.length > 0) return ctx.answerCbQuery('❌ Ты уже выполнял это задание!', { show_alert: true });
 
-  // Для типов "подписки" и "боты" проверяем реальную подписку
   if (task.type === 'sub' || task.type === 'bot') {
     try {
-      // Превращаем ссылку https://t.me/channel в @channel
       const chatUsername = '@' + task.link.replace('https://t.me/', '').replace('t.me/', '').split('/')[0];
       const chatMember = await ctx.telegram.getChatMember(chatUsername, userId);
       
@@ -288,7 +286,6 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
     }
   }
 
-  // Если проверка пройдена, начисляем
   try {
     await updatePoints(userId, task.price);
     await pool.query("UPDATE tasks SET current_completions = current_completions + 1 WHERE id = $1", [taskId]);
@@ -308,33 +305,34 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
 });
 
 // ==========================================
-// ОБРАБОТКА ТЕКСТА
+// ОБРАБОТКА ТЕКСТА (ИСПРАВЛЕНА)
 // ==========================================
-bot.on('text', async (ctx, next) => {const text = ctx.message.text;
-const menuButtons = ['💰 Заработать', '📢 Рекламировать', '🎬 Смотреть рекламу', '🛒 Магазин', '👤 Мой кабинет', '📊 Статистика', '🔍 ОП (Проверка подписки)', '👥 Рефералы', 'ℹ️ Инструкция'];
-
-if (menuButtons.includes(text)) {
-  return next(); // Пропускаем кнопки дальше, чтобы они сработали
-}
-  const text = ctx.message.text;
+bot.on('text', async (ctx, next) => {
+  const messageText = ctx.message.text; // <-- Изменил имя переменной, чтобы не было конфликта
   const userId = ctx.from.id;
   const state = userStates[userId];
+
+  // Если пользователь нажал кнопку меню, пропускаем дальше
+  const menuButtons = ['💰 Заработать', '📢 Рекламировать', '🎬 Смотреть рекламу', '🛒 Магазин', '👤 Мой кабинет', '📊 Статистика', '🔍 ОП (Проверка подписки)', '👥 Рефералы', 'ℹ️ Инструкция'];
+  if (menuButtons.includes(messageText)) {
+    return next();
+  }
   
   if (state && state.action === 'creating') {
-    if (!text.includes('t.me/')) return ctx.replyWithHTML('❌ Это не ссылка.');
-    userStates[userId].link = text;
+    if (!messageText.includes('t.me/')) return ctx.replyWithHTML('❌ Это не ссылка.');
+    userStates[userId].link = messageText;
     return ctx.replyWithHTML(`Сколько GOLD за 1 выполнение? (Минимум <b>${state.minPrice}</b>):`);
   }
 
   if (state && state.link && !state.price) {
-    const price = parseInt(text);
+    const price = parseInt(messageText);
     if (isNaN(price) || price < state.minPrice) return ctx.replyWithHTML(`❌ Минимум ${state.minPrice} GOLD.`);
     userStates[userId].price = price;
     return ctx.replyWithHTML(`Сколько человек должно выполнить? (Минимум <b>10</b>):`);
   }
 
   if (state && state.price && !state.max_comp) {
-    const maxComp = parseInt(text);
+    const maxComp = parseInt(messageText);
     if (isNaN(maxComp) || maxComp < 10) return ctx.replyWithHTML(`❌ Минимум 10 выполнений.`);
     
     const totalCost = state.price * maxComp;
