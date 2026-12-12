@@ -6,12 +6,11 @@ const { Pool } = require('pg');
 // ВСТАВЬ СВОИ ДАННЫЕ ЗДЕСЬ:
 // ==========================================
 const BOT_TOKEN = process.env.BOT_TOKEN || '8366096013:AAFHls0bHTZLvoQEkzX5YtBD7Vb9w_BpTfI';
-const TARGET_CHAT_ID = process.env.TARGET_CHAT_ID || '@piarion'; // Ссылка на твой основной чат (для проверки)
+const TARGET_CHAT_ID = process.env.TARGET_CHAT_ID || '@piarion'; 
 const MY_ID = 7083450123; // <-- ВСТАВЬ СЮДА СВОЙ ID В TELEGRAM (без @)
 // ==========================================
 
 const MIN_PRICES = { sub: 350, views: 50, reactions: 100, bot: 350 };
-
 const bot = new Telegraf(BOT_TOKEN);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
 
@@ -37,9 +36,6 @@ async function updatePoints(userId, amount) {
   `, [userId, amount]);
 }
 
-// ==========================================
-// ИНИЦИАЛИЗАЦИЯ БАЗЫ ДАННЫХ
-// ==========================================
 async function initDB() {
   try {
     await pool.query(`
@@ -90,11 +86,11 @@ bot.hears('👥 Рефералы', async (ctx) => {
   const botInfo = await ctx.telegram.getMe();
   const link = `https://t.me/${botInfo.username}?start=${ctx.from.id}`;
   const refCount = await pool.query('SELECT COUNT(*) FROM users WHERE referrer_id = $1', [ctx.from.id]);
-  ctx.reply(`👥 Твоя ссылка:\n${link}\n\nЗа друга дают 35 000 GOLD, когда он выполнит 20 заданий, купит GOLD или посмотрит 10 реклам. +10% от его действий!\nПриглашено: ${refCount.rows[0].count} чел.`);
+  ctx.reply(`👥 Твоя ссылка:\n${link}\n\nЗа друга дают 35 000 GOLD. +10% от его действий!\nПриглашено: ${refCount.rows[0].count} чел.`);
 });
 
 // ==========================================
-// МЕНЮ «ЗАРАБОТАТЬ» (РАЗДЕЛЫ)
+// МЕНЮ «ЗАРАБОТАТЬ»
 // ==========================================
 bot.hears('💰 Заработать', async (ctx) => {
   const subs = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active' AND type = 'sub' AND current_completions < max_completions");
@@ -125,7 +121,7 @@ bot.action(/^tasks_(\w+)$/, async (ctx) => {
 });
 
 // ==========================================
-// РЕКЛАМИРОВАТЬ (СОЗДАНИЕ ЗАДАНИЯ)
+// РЕКЛАМИРОВАТЬ
 // ==========================================
 bot.hears('📢 Рекламировать', async (ctx) => {
   ctx.reply(`Выбери тип задания:`, Markup.inlineKeyboard([
@@ -139,14 +135,13 @@ bot.hears('📢 Рекламировать', async (ctx) => {
 bot.action(/^create_(\w+)$/, async (ctx) => {
   const type = ctx.match[1];
   const minPrice = MIN_PRICES[type] || MIN_PRICES.sub;
-  
   userStates[ctx.from.id] = { action: 'creating', type: type, minPrice: minPrice };
   await ctx.answerCbQuery();
   await ctx.reply(`Отправь ссылку на объект (например, https://t.me/my_channel). Минимальная цена: ${minPrice} GOLD.`);
 });
 
 // ==========================================
-// ВЫПОЛНЕНИЕ ЗАДАНИЯ (С РЕФЕРАЛЬНЫМИ 10%)
+// ВЫПОЛНЕНИЕ (10% РЕФЕРАЛУ)
 // ==========================================
 bot.action(/^check_(\d+)$/, async (ctx) => {
   const taskId = ctx.match[1];
@@ -165,7 +160,6 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
     await pool.query("INSERT INTO user_tasks (user_id, task_id) VALUES ($1, $2)", [userId, taskId]);
     await pool.query("INSERT INTO user_history (user_id, action_type, amount) VALUES ($1, 'task', $2)", [userId, task.price]);
 
-    // РЕФЕРАЛЬНЫЕ 10%
     const user = await pool.query("SELECT referrer_id FROM users WHERE id = $1", [userId]);
     if (user.rows[0].referrer_id) {
       const refBonus = Math.floor(task.price * 0.1);
@@ -180,7 +174,7 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
 });
 
 // ==========================================
-// ОБРАБОТКА ТЕКСТА (СОЗДАНИЕ)
+// ОБРАБОТКА ТЕКСТА
 // ==========================================
 bot.on('text', async (ctx, next) => {
   const text = ctx.message.text;
@@ -218,7 +212,7 @@ bot.on('text', async (ctx, next) => {
 });
 
 // ==========================================
-// МАГАЗИН, КАБИНЕТ
+// МАГАЗИН, КАБИНЕТ И СТАТИСТИКА
 // ==========================================
 bot.hears('🛒 Магазин', async (ctx) => {
   ctx.reply(`Выбери пакет GOLD:`, Markup.inlineKeyboard([
@@ -235,4 +229,69 @@ bot.hears('👤 Мой кабинет', async (ctx) => {
   ctx.reply(`👤 ID: ${ctx.from.id}\n💳 Баланс: ${balance} GOLD\n\nВыбери действие:`, Markup.inlineKeyboard([[Markup.button.callback('📋 Мои задания', 'my_tasks')]]));
 });
 
-// ... (код my_tasks и оплаты остается таким же, как в прошлой версии)
+bot.action('my_tasks', async (ctx) => {
+  await ctx.answerCbQuery();
+  const res = await pool.query("SELECT * FROM tasks WHERE creator_id = $1 ORDER BY id DESC LIMIT 5", [ctx.from.id]);
+  if (res.rows.length === 0) return ctx.reply('У тебя пока нет созданных заданий.');
+
+  for (const task of res.rows) {
+    const statusEmoji = task.status === 'active' ? '🟢 Активно' : '🔴 Завершено';
+    await ctx.reply(`📋 Задание ID: ${task.id}\n\n🔗 Ссылка: ${task.link}\n💰 Цена: ${task.price} GOLD\n📊 Выполнено: ${task.current_completions} из ${task.max_completions}\nСтатус: ${statusEmoji}`, Markup.inlineKeyboard([[Markup.button.callback(`⚙️ Управлять`, `manage_${task.id}`)]]));
+  }
+});
+
+bot.action(/^manage_(\d+)$/, async (ctx) => {
+  const taskId = ctx.match[1];
+  const res = await pool.query("SELECT * FROM tasks WHERE id = $1", [taskId]);
+  const task = res.rows[0];
+  await ctx.editMessageText(`⚙️ Управление заданием ID: ${task.id}\n\nСсылка: ${task.link}\nВыполнено: ${task.current_completions}/${task.max_completions}`, Markup.inlineKeyboard([
+    [Markup.button.callback('❌ Удалить задание', `del_${task.id}`)],
+    [Markup.button.callback('➕ Добавить баланс', `add_bal_${task.id}`)],
+    [Markup.button.callback('⬅️ Назад', 'my_tasks')]
+  ]));
+});
+
+bot.action(/^del_(\d+)$/, async (ctx) => {
+  await pool.query("DELETE FROM tasks WHERE id = $1", [ctx.match[1]]);
+  await ctx.answerCbQuery('✅ Задание удалено');
+  await ctx.editMessageText('Задание удалено.');
+});
+
+bot.action(/^add_bal_(\d+)$/, async (ctx) => {
+  const taskId = ctx.match[1];
+  userStates[ctx.from.id] = { action: 'add_balance', taskId };
+  await ctx.answerCbQuery();
+  await ctx.reply(`Сколько выполнений добавить к заданию ${taskId}?`);
+});
+
+bot.action(/^buy_(.+)$/, async (ctx) => {
+  const pack = ctx.match[1];
+  let points = 0, stars = 0;
+  if (pack === '180k') { points = 180000; stars = 100; }
+  if (pack === '450k') { points = 450000; stars = 250; }
+  if (pack === '1.35m') { points = 1350000; stars = 750; }
+  if (pack === '2.7m') { points = 2700000; stars = 1499; }
+  if (pack === '4.5m') { points = 4500000; stars = 2499; }
+
+  await ctx.replyWithInvoice({
+    title: `Пакет ${points.toLocaleString()} GOLD`,
+    description: `Покупка GOLD`, payload: JSON.stringify({ userId: ctx.from.id, points }),
+    provider_token: '', currency: 'XTR', prices: [{ label: `${points} GOLD`, amount: stars }],
+  });
+});
+
+bot.on('pre_checkout_query', (ctx) => ctx.answerPreCheckoutQuery(true));
+bot.on('successful_payment', async (ctx) => {
+  const payload = JSON.parse(ctx.message.successful_payment.invoice_payload);
+  await updatePoints(payload.userId, payload.points);
+  ctx.reply(`✅ Успешно куплено ${payload.points.toLocaleString()} GOLD!`);
+});
+
+// ==========================================
+// ЗАПУСК
+// ==========================================
+initDB().then(() => {
+  bot.launch().then(() => console.log('✅ Бот запущен!'));
+  const PORT = process.env.PORT || 3000;
+  http.createServer((req, res) => { res.writeHead(200); res.end('Bot is alive!\n'); }).listen(PORT, () => console.log(`✅ Сервер на порту ${PORT}`));
+});
