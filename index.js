@@ -310,7 +310,12 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
 // ==========================================
 // ОБРАБОТКА ТЕКСТА
 // ==========================================
-bot.on('text', async (ctx, next) => {
+bot.on('text', async (ctx, next) => {const text = ctx.message.text;
+const menuButtons = ['💰 Заработать', '📢 Рекламировать', '🎬 Смотреть рекламу', '🛒 Магазин', '👤 Мой кабинет', '📊 Статистика', '🔍 ОП (Проверка подписки)', '👥 Рефералы', 'ℹ️ Инструкция'];
+
+if (menuButtons.includes(text)) {
+  return next(); // Пропускаем кнопки дальше, чтобы они сработали
+}
   const text = ctx.message.text;
   const userId = ctx.from.id;
   const state = userStates[userId];
