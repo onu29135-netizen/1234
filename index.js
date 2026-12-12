@@ -6,14 +6,18 @@ const { Pool } = require('pg');
 // НАСТРОЙКИ БОТА
 // ==========================================
 const BOT_TOKEN = process.env.BOT_TOKEN; 
-const MY_ID = 7083450123; // <-- ВСТАВЬ СЮДА СВОЙ ID В TELEGRAM
-const BANNER_URL = 'https://imgur.com/a/8HviZH4'; // <-- ВСТАВЬ ССЫЛКУ НА КАРТИНКУ
+const MY_ID = 7083450123; // <-- ТВОЙ ID
+// ВСТАВЬ СЮДА ПРЯМУЮ ССЫЛКУ НА КАРТИНКУ (заканчивается на .jpg или .png)
+const BANNER_URL = 'https://i.imgur.com/YOUR_IMAGE_LINK.jpg'; 
 
-// ==========================================
 // НАСТРОЙКИ РЕКЛАМЫ ADSGRAM
-// ==========================================
-const ADSGRAM_TOKEN = '7d3318568bbe488196b0f9f12dafcd37'; // <-- Вставь свой токен из профиля AdsGram
-const ADSGRAM_BLOCK_ID = '65122'; // <-- Вставь только цифры ID блока
+const ADSGRAM_TOKEN = '7d3318568bbe488196b0f9f12dafcd37'; 
+const ADSGRAM_BLOCK_ID = '65122'; 
+
+// ССЫЛКИ
+const LINK_CHANNEL = 'https://t.me/pi_argold'; // Канал новостной
+const LINK_CHAT = 'https://t.me/piarion'; // Пиар чат
+const LINK_SUPPORT = 'https://t.me/prgoldsup'; // Тех поддержка
 
 if (!BOT_TOKEN) {
   console.error('❌ ОШИБКА: Переменная BOT_TOKEN не найдена!');
@@ -29,7 +33,7 @@ const mainMenu = Markup.keyboard([
   ['🎬 Смотреть рекламу', '🛒 Магазин'],
   ['👤 Мой кабинет', '📊 Статистика'],
   ['🔍 ОП (Проверка подписки)', '👥 Рефералы'],
-  ['ℹ️ Инструкция']
+  ['🔗 Ссылки', 'ℹ️ Инструкция']
 ]).resize();
 
 const userStates = {};
@@ -50,8 +54,9 @@ async function initDB() {
   try {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS users (
-        id BIGINT PRIMARY KEY, points BIGINT DEFAULT 0, referrer_id BIGINT DEFAULT NULL, last_action_time BIGINT DEFAULT 0, ad_views_count INT DEFAULT 0
+        id BIGINT PRIMARY KEY, points BIGINT DEFAULT 0, referrer_id BIGINT DEFAULT NULL, last_action_time BIGINT DEFAULT 0, ad_views_count INT DEFAULT 0, welcome_bonus_received BOOLEAN DEFAULT FALSE
       );
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS welcome_bonus_received BOOLEAN DEFAULT FALSE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS ad_views_count INT DEFAULT 0;
       CREATE TABLE IF NOT EXISTS tasks (
         id SERIAL PRIMARY KEY, creator_id BIGINT, link TEXT, price BIGINT, status TEXT DEFAULT 'active'
@@ -71,23 +76,47 @@ async function initDB() {
 }
 
 // ==========================================
-// СТАРТ
+// СТАРТ (С БОНУСОМ)
 // ==========================================
 bot.start(async (ctx) => {
   const userId = ctx.from.id;
   const payload = ctx.startPayload; 
-  const userExists = await pool.query('SELECT id FROM users WHERE id = $1', [userId]);
+  const userExists = await pool.query('SELECT id, welcome_bonus_received FROM users WHERE id = $1', [userId]);
   
+  let bonusText = '';
+
   if (userExists.rows.length === 0) {
     let referrerId = null;
     if (payload && parseInt(payload) !== userId) referrerId = parseInt(payload);
     await pool.query('INSERT INTO users (id, points, referrer_id) VALUES ($1, 0, $2)', [userId, referrerId]);
+    
+    const userCount = await pool.query('SELECT COUNT(*) FROM users');
+    const totalUsers = parseInt(userCount.rows[0].count);
+    
+    if (totalUsers <= 1000) {
+      await updatePoints(userId, 50000);
+      await pool.query('UPDATE users SET welcome_bonus_received = TRUE WHERE id = $1', [userId]);
+      bonusText = `\n🎁 <b>Тебе начислен приветственный бонус: 50 000 GOLD!</b> (Ты в числе первых 1000!)\n`;
+    }
+  } else {
+    if (!userExists.rows[0].welcome_bonus_received) {
+      const userCount = await pool.query('SELECT COUNT(*) FROM users');
+      const totalUsers = parseInt(userCount.rows[0].count);
+      
+      if (totalUsers <= 1000) {
+        await updatePoints(userId, 50000);
+        await pool.query('UPDATE users SET welcome_bonus_received = TRUE WHERE id = $1', [userId]);
+        bonusText = `\n🎁 <b>Тебе начислен приветственный бонус: 50 000 GOLD!</b>\n`;
+      }
+    }
   }
+
   const balance = await getBalance(userId);
   
   const text = `<b>👋 Привет, ${ctx.from.first_name}!</b>\n\n` +
-               `💎 Твой баланс: <code>${balance.toLocaleString()} GOLD</code>\n\n` +
-               `Выбери действие на клавиатуре ниже 👇`;
+               `💎 Твой баланс: <code>${balance.toLocaleString()} GOLD</code>\n` +
+               bonusText +
+               `\nВыбери действие на клавиатуре ниже 👇`;
 
   try {
     if (BANNER_URL !== 'https://i.imgur.com/YOUR_IMAGE_LINK.jpg') {
@@ -98,6 +127,29 @@ bot.start(async (ctx) => {
   } catch (e) {
     await ctx.replyWithHTML(text, mainMenu);
   }
+});
+
+// ==========================================
+// ССЫЛКИ И ИНСТРУКЦИЯ
+// ==========================================
+bot.hears('🔗 Ссылки', async (ctx) => {
+  ctx.replyWithHTML(`<b>🔗 Полезные ссылки:</b>\n\nВыбери, что тебе нужно:`, Markup.inlineKeyboard([
+    [Markup.button.url('📢 Наш Канал', LINK_CHANNEL)],
+    [Markup.button.url('💬 Наш Чат', LINK_CHAT)],
+    [Markup.button.url('🆘 Тех. Поддержка', LINK_SUPPORT)]
+  ]));
+});
+
+bot.hears('ℹ️ Инструкция', async (ctx) => {
+  const text = `<b>📚 Инструкция по работе с ботом PR GOLD</b>\n\n` +
+               `💎 <b>1. Что такое GOLD?</b>\nGOLD — это внутренняя валюта бота. Она нужна для создания заданий и заработка.\n\n` +
+               `💰 <b>2. Как заработать GOLD?</b>\n• Выполняй задания в разделе «Заработать».\n• Смотри рекламу (кнопка «Смотреть рекламу»).\n• Приглашай друзей (кнопка «Рефералы»).\n\n` +
+               `📢 <b>3. Как создать задание?</b>\nНажми «Рекламировать», выбери тип (Подписки, Просмотры, Реакции, Боты), отправь ссылку и укажи цену. Бот сам проверит выполнение!\n\n` +
+               `🛒 <b>4. Где купить GOLD?</b>\nВ разделе «Магазин» ты можешь пополнить баланс за Telegram Stars.\n\n` +
+               `⚠️ <b>Важно:</b> Бот должен быть администратором в твоем канале/чате, чтобы проверять подписку!\n\n` +
+               `Если возникли вопросы — пиши в поддержку (кнопка «Ссылки»).`;
+               
+  ctx.replyWithHTML(text);
 });
 
 // ==========================================
@@ -343,7 +395,7 @@ bot.on('text', async (ctx, next) => {
   const userId = ctx.from.id;
   const state = userStates[userId];
 
-  const menuButtons = ['💰 Заработать', '📢 Рекламировать', '🎬 Смотреть рекламу', '🛒 Магазин', '👤 Мой кабинет', '📊 Статистика', '🔍 ОП (Проверка подписки)', '👥 Рефералы', 'ℹ️ Инструкция'];
+  const menuButtons = ['💰 Заработать', '📢 Рекламировать', '🎬 Смотреть рекламу', '🛒 Магазин', '👤 Мой кабинет', '📊 Статистика', '🔍 ОП (Проверка подписки)', '👥 Рефералы', '🔗 Ссылки', 'ℹ️ Инструкция'];
   if (menuButtons.includes(messageText)) {
     return next();
   }
