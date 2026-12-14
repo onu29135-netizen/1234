@@ -10,7 +10,7 @@ const MY_ID = 7083450123;
 const BANNER_URL = 'https://i.imgur.com/S45aJeu.jpeg';
 
 // НАСТРОЙКИ РЕКЛАМЫ ADSGRAM
-const ADSGRAM_TOKEN = 'ТУТ_ТВОЙ_ТОКЕН'; 
+const ADSGRAM_TOKEN = ''; 
 const ADSGRAM_BLOCK_ID = '65122'; 
 
 // ССЫЛКИ
@@ -28,7 +28,7 @@ const bot = new Telegraf(BOT_TOKEN);
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
 
 // ==========================================
-// КЛАВИАТУРЫ (РАЗНЫЕ ДЛЯ АДМИНА И ЮЗЕРОВ)
+// КЛАВИАТУРЫ
 // ==========================================
 const userMenu = Markup.keyboard([
   ['💰 Заработать', '📢 Рекламировать'],
@@ -61,10 +61,10 @@ async function updatePoints(userId, amount) {
 }
 
 // ==========================================
-// ФОНОВАЯ ПРОВЕРКА ОТПИСОК
+// ПРОВЕРКА ОТПИСОК
 // ==========================================
 async function checkUnsubscribes() {
-  console.log('🔄 Запущена проверка на отписки...');
+  console.log('🔄 Проверка отписок...');
   try {
     const res = await pool.query(`
       SELECT ut.id as ut_id, ut.user_id, ut.task_id, t.link, t.price 
@@ -77,19 +77,15 @@ async function checkUnsubscribes() {
       try {
         const chatUsername = '@' + row.link.replace('https://t.me/', '').replace('t.me/', '').split('/')[0];
         const chatMember = await bot.telegram.getChatMember(chatUsername, row.user_id);
-        
         if (['left', 'kicked'].includes(chatMember.status)) {
           await updatePoints(row.user_id, -row.price);
           await pool.query("INSERT INTO user_history (user_id, action_type, amount) VALUES ($1, 'unsubscribe_penalty', $2)", [row.user_id, -row.price]);
           await pool.query("DELETE FROM user_tasks WHERE id = $1", [row.ut_id]);
-          
-          await bot.telegram.sendMessage(row.user_id, `⚠️ <b>Внимание!</b>\nВы отписались от канала <a href="${row.link}">${row.link}</a> раньше 10 дней. С вашего баланса списано <b>${row.price} GOLD</b>.`, { parse_mode: 'HTML' });
+          await bot.telegram.sendMessage(row.user_id, `⚠️ Вы отписались от канала <a href="${row.link}">${row.link}</a> раньше 10 дней. Списано <b>${row.price} GOLD</b>.`, { parse_mode: 'HTML' });
         }
       } catch (e) {}
     }
-  } catch (err) {
-    console.error('Ошибка при проверке отписок:', err);
-  }
+  } catch (err) { console.error('Ошибка проверки отписок:', err); }
 }
 
 async function initDB() {
@@ -113,12 +109,13 @@ async function initDB() {
       CREATE TABLE IF NOT EXISTS user_history (
         id SERIAL PRIMARY KEY, user_id BIGINT, action_type TEXT, amount BIGINT, created_at TIMESTAMP DEFAULT NOW()
       );
+      CREATE TABLE IF NOT EXISTS targets (
+        id SERIAL PRIMARY KEY, owner_id BIGINT, link TEXT, title TEXT, type TEXT
+      );
     `);
     console.log('✅ База данных инициализирована!');
-    
     setInterval(checkUnsubscribes, 24 * 60 * 60 * 1000);
     setTimeout(checkUnsubscribes, 10000);
-    
   } catch (err) { console.error('❌ Ошибка БД:', err); }
 }
 
@@ -129,27 +126,23 @@ bot.start(async (ctx) => {
   const userId = ctx.from.id;
   const payload = ctx.startPayload; 
   const userExists = await pool.query('SELECT id, welcome_bonus_received FROM users WHERE id = $1', [userId]);
-  
   let bonusText = '';
 
   if (userExists.rows.length === 0) {
     let referrerId = null;
     if (payload && parseInt(payload) !== userId) referrerId = parseInt(payload);
     await pool.query('INSERT INTO users (id, points, referrer_id) VALUES ($1, 0, $2)', [userId, referrerId]);
-    
     const userCount = await pool.query('SELECT COUNT(*) FROM users');
     const totalUsers = parseInt(userCount.rows[0].count);
-    
     if (totalUsers <= 1000) {
       await updatePoints(userId, 50000);
       await pool.query('UPDATE users SET welcome_bonus_received = TRUE WHERE id = $1', [userId]);
-      bonusText = `\n🎁 <b>Тебе начислен приветственный бонус: 50 000 GOLD!</b> (Ты в числе первых 1000!)\n`;
+      bonusText = `\n🎁 <b>Тебе начислен приветственный бонус: 50 000 GOLD!</b>\n`;
     }
   } else {
     if (!userExists.rows[0].welcome_bonus_received) {
       const userCount = await pool.query('SELECT COUNT(*) FROM users');
       const totalUsers = parseInt(userCount.rows[0].count);
-      
       if (totalUsers <= 1000) {
         await updatePoints(userId, 50000);
         await pool.query('UPDATE users SET welcome_bonus_received = TRUE WHERE id = $1', [userId]);
@@ -159,12 +152,7 @@ bot.start(async (ctx) => {
   }
 
   const balance = await getBalance(userId);
-  
-  const text = `<b>👋 Привет, ${ctx.from.first_name}!</b>\n\n` +
-               `💎 Твой баланс: <code>${balance.toLocaleString()} GOLD</code>\n` +
-               bonusText +
-               `\nВыбери действие на клавиатуре ниже 👇`;
-
+  const text = `<b>👋 Привет, ${ctx.from.first_name}!</b>\n\n💎 Твой баланс: <code>${balance.toLocaleString()} GOLD</code>\n${bonusText}\nВыбери действие на клавиатуре ниже 👇`;
   const currentMenu = (userId === MY_ID) ? adminMenu : userMenu;
 
   try {
@@ -179,13 +167,11 @@ bot.start(async (ctx) => {
 });
 
 // ==========================================
-// РУЧНАЯ ПРОВЕРКА ПОДПИСКИ (ТОЛЬКО АДМИН)
+// РУЧНАЯ ПРОВЕРКА ПОДПИСКИ (АДМИН)
 // ==========================================
 bot.hears('🔍 ОП (Проверка подписки)', async (ctx) => {
   if (ctx.from.id !== MY_ID) return ctx.reply('Эта функция доступна только администратору.');
-  
   ctx.replyWithHTML(`Отправь мне <b>ссылку на канал</b> и <b>ID пользователя</b> через пробел.\n\nПример: <code>https://t.me/my_channel 123456789</code>`);
-  
   userStates[ctx.from.id] = { action: 'admin_check_sub' };
 });
 
@@ -218,7 +204,6 @@ bot.hears('📊 Статистика', async (ctx) => {
   const tasksActive = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active'");
   const tasksDone = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'done'");
   const totalGOLD = await pool.query("SELECT SUM(points) FROM users");
-  
   const text = `<b>📊 Статистика бота:</b>\n\n` +
                `👤 Всего пользователей: <b>${users.rows[0].count}</b>\n` +
                `📋 Активных заданий: <b>${tasksActive.rows[0].count}</b>\n` +
@@ -232,16 +217,14 @@ bot.hears('📊 Статистика', async (ctx) => {
 // ==========================================
 bot.command('admin', async (ctx) => {
   if (ctx.from.id !== MY_ID) return ctx.reply('У тебя нет прав.');
-  
   const totalUsers = await pool.query('SELECT COUNT(*) FROM users');
-  const adminMenu = Markup.inlineKeyboard([
+  const adminMenuInline = Markup.inlineKeyboard([
     [Markup.button.callback('🎁 Выдать себе 1 000 000 GOLD', 'admin_give_money')],
     [Markup.button.callback('📋 Все задания', 'admin_all_tasks')],
     [Markup.button.callback('👥 Топ юзеров', 'admin_top_users')],
     [Markup.button.callback('🚫 Проверить отписки', 'admin_check_subs')]
   ]);
-  
-  ctx.replyWithHTML(`<b>👑 Админ-панель</b>\n\n👥 Юзеров в базе: <b>${totalUsers.rows[0].count}</b>`, adminMenu);
+  ctx.replyWithHTML(`<b>👑 Админ-панель</b>\n\n👥 Юзеров в базе: <b>${totalUsers.rows[0].count}</b>`, adminMenuInline);
 });
 
 bot.action('admin_give_money', async (ctx) => {
@@ -261,7 +244,6 @@ bot.action('admin_all_tasks', async (ctx) => {
   if (ctx.from.id !== MY_ID) return ctx.answerCbQuery('Нет прав.');
   const res = await pool.query("SELECT * FROM tasks ORDER BY id DESC LIMIT 5");
   if (res.rows.length === 0) return ctx.reply('Заданий пока нет.');
-  
   let text = '<b>📋 Последние задания:</b>\n\n';
   res.rows.forEach(task => {
     text += `ID: ${task.id} | Тип: ${task.type} | Цена: ${task.price} | Выполнено: ${task.current_completions}/${task.max_completions}\n`;
@@ -272,7 +254,6 @@ bot.action('admin_all_tasks', async (ctx) => {
 bot.action('admin_top_users', async (ctx) => {
   if (ctx.from.id !== MY_ID) return ctx.answerCbQuery('Нет прав.');
   const res = await pool.query("SELECT id, points FROM users ORDER BY points DESC LIMIT 5");
-  
   let text = '<b>👥 Топ-5 юзеров по балансу:</b>\n\n';
   res.rows.forEach((user, index) => {
     text += `${index + 1}. ID: <code>${user.id}</code> — <b>${parseInt(user.points).toLocaleString()} GOLD</b>\n`;
@@ -291,7 +272,7 @@ bot.hears('👥 Рефералы', async (ctx) => {
 });
 
 // ==========================================
-// РЕКЛАМА (ADSGRAM)
+// РЕКЛАМА
 // ==========================================
 bot.hears('🎬 Смотреть рекламу', async (ctx) => {
   const userId = ctx.from.id;
@@ -308,7 +289,6 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
   try {
     const response = await fetch(`https://api.adsgram.ai/advbot?tgid=${userId}&blockid=${ADSGRAM_BLOCK_ID}&language=ru&token=${ADSGRAM_TOKEN}`);
     const data = await response.json();
-
     if (!data || !data.text_html) return ctx.reply('😔 Сейчас нет доступной рекламы. Попробуй позже!');
 
     await pool.query('UPDATE users SET last_action_time = $1 WHERE id = $2', [now, userId]);
@@ -339,7 +319,7 @@ bot.hears('🎬 Смотреть рекламу', async (ctx) => {
 });
 
 // ==========================================
-// ЗАРАБОТАТЬ (СПИСОК КНОПОК)
+// ЗАРАБОТАТЬ
 // ==========================================
 bot.hears('💰 Заработать', async (ctx) => {
   const subs = await pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active' AND type = 'sub' AND current_completions < max_completions");
@@ -446,7 +426,6 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
     try {
       const chatUsername = '@' + task.link.replace('https://t.me/', '').replace('t.me/', '').split('/')[0];
       const chatMember = await ctx.telegram.getChatMember(chatUsername, userId);
-      
       if (!['member', 'administrator', 'creator'].includes(chatMember.status)) {
         return ctx.answerCbQuery('❌ Ты не подписан на этот канал/бота!', { show_alert: true });
       }
@@ -472,27 +451,28 @@ bot.action(/^check_(\d+)$/, async (ctx) => {
 });
 
 // ==========================================
-// ОБРАБОТКА ТЕКСТА
+// ОБРАБОТКА ТЕКСТА (С ВЫБОРОМ ИЗ СПИСКА ДЛЯ АДМИНА)
 // ==========================================
 bot.on('text', async (ctx, next) => {
   const messageText = ctx.message.text; 
   const userId = ctx.from.id;
   const state = userStates[userId];
 
+  const menuButtons = ['💰 Заработать', '📢 Рекламировать', '🎬 Смотреть рекламу', '🛒 Магазин', '👤 Мой кабинет', '📊 Статистика', '🔍 ОП (Проверка подписки)', '👥 Рефералы', '🔗 Ссылки', 'ℹ️ Инструкция'];
+  if (menuButtons.includes(messageText)) {
+    delete userStates[userId];
+    return next();
+  }
+
   if (state && state.action === 'admin_check_sub') {
     const parts = messageText.split(' ');
     if (parts.length !== 2) return ctx.reply('❌ Неверный формат. Отправь ссылку и ID через пробел.');
-    
     const [link, targetUserId] = parts;
     try {
       const chatUsername = '@' + link.replace('https://t.me/', '').replace('t.me/', '').split('/')[0];
       const chatMember = await ctx.telegram.getChatMember(chatUsername, parseInt(targetUserId));
-      
       let statusText = 'не подписан ❌';
-      if (['member', 'administrator', 'creator'].includes(chatMember.status)) {
-        statusText = 'подписан ✅';
-      }
-      
+      if (['member', 'administrator', 'creator'].includes(chatMember.status)) statusText = 'подписан ✅';
       await ctx.replyWithHTML(`Пользователь <code>${targetUserId}</code> в канале ${link}: <b>${statusText}</b>`);
     } catch (e) {
       await ctx.replyWithHTML(`⚠️ Ошибка проверки: <code>${e.message}</code>`);
@@ -501,11 +481,16 @@ bot.on('text', async (ctx, next) => {
     return;
   }
 
-  const menuButtons = ['💰 Заработать', '📢 Рекламировать', '🎬 Смотреть рекламу', '🛒 Магазин', '👤 Мой кабинет', '📊 Статистика', '🔍 ОП (Проверка подписки)', '👥 Рефералы', '🔗 Ссылки', 'ℹ️ Инструкция'];
-  if (menuButtons.includes(messageText)) {
-    return next();
+  // Если админ нажал "выбрать из списка" (для тестового наполнения)
+  if (state && state.action === 'choose_from_list') {
+    const targetId = parseInt(messageText);
+    const targetRes = await pool.query('SELECT * FROM targets WHERE id = $1 AND owner_id = $2', [targetId, userId]);
+    if (targetRes.rows.length === 0) return ctx.reply('❌ Канал не найден.');
+    const target = targetRes.rows[0];
+    userStates[userId] = { action: 'creating', type: target.type, minPrice: MIN_PRICES[target.type], link: target.link };
+    return ctx.replyWithHTML(`Выбран канал: ${target.title}\nСсылка: ${target.link}\n\nСколько GOLD за 1 выполнение? (Минимум <b>${MIN_PRICES[target.type]}</b>):`);
   }
-  
+
   if (state && state.link && !state.price) {
     const price = parseInt(messageText);
     if (isNaN(price) || price < state.minPrice) return ctx.replyWithHTML(`❌ Минимум ${state.minPrice} GOLD.`);
@@ -516,20 +501,31 @@ bot.on('text', async (ctx, next) => {
   if (state && state.price && !state.max_comp) {
     const maxComp = parseInt(messageText);
     if (isNaN(maxComp) || maxComp < 10) return ctx.replyWithHTML(`❌ Минимум 10 выполнений.`);
-    
     const totalCost = state.price * maxComp;
     const balance = await getBalance(userId);
     if (balance < totalCost) return ctx.replyWithHTML(`❌ Нужно <b>${totalCost} GOLD</b>, у тебя ${balance}.`);
 
     await updatePoints(userId, -totalCost);
     await pool.query('INSERT INTO tasks (creator_id, link, price, type, max_completions) VALUES ($1, $2, $3, $4, $5)', [userId, state.link, state.price, state.type, maxComp]);
-    
     delete userStates[userId]; 
-    return ctx.replyWithHTML(`✅ <b>Задание создано!</b>\nСписано <code>${totalCost} GOLD</code>.`, mainMenu);
+    return ctx.replyWithHTML(`✅ <b>Задание создано!</b>\nСписано <code>${totalCost} GOLD</code>.`, (userId === MY_ID) ? adminMenu : userMenu);
   }
 
   if (state && state.action === 'creating') {
     if (!messageText.includes('t.me/')) return ctx.replyWithHTML('❌ Это не ссылка.');
+    
+    if (userId !== MY_ID) {
+      const chatUsername = '@' + messageText.replace('https://t.me/', '').replace('t.me/', '').split('/')[0];
+      try {
+        const botMember = await ctx.telegram.getChatMember(chatUsername, ctx.botInfo.id);
+        if (!['administrator', 'creator'].includes(botMember.status)) {
+          return ctx.replyWithHTML(`❌ <b>Ошибка!</b>\nБот не является администратором в канале ${chatUsername}.\n\nЧтобы создать задание, добавь бота в админы канала!`);
+        }
+      } catch (e) {
+        return ctx.replyWithHTML(`❌ <b>Ошибка!</b>\nНе удалось проверить канал. Убедись, что ссылка верная и бот добавлен в администраторы.\n\nДетали: <code>${e.message}</code>`);
+      }
+    }
+    
     userStates[userId].link = messageText;
     return ctx.replyWithHTML(`Сколько GOLD за 1 выполнение? (Минимум <b>${state.minPrice}</b>):`);
   }
@@ -552,14 +548,47 @@ bot.hears('🛒 Магазин', async (ctx) => {
 
 bot.hears('👤 Мой кабинет', async (ctx) => {
   const balance = await getBalance(ctx.from.id);
-  ctx.replyWithHTML(`<b>👤 Твой профиль</b>\n\n🆔 ID: <code>${ctx.from.id}</code>\n💎 Баланс: <code>${balance} GOLD</code>\n\nВыбери действие:`, Markup.inlineKeyboard([[Markup.button.callback('📋 Мои задания', 'my_tasks')]]));
+  ctx.replyWithHTML(`<b>👤 Твой профиль</b>\n\n🆔 ID: <code>${ctx.from.id}</code>\n💎 Баланс: <code>${balance} GOLD</code>\n\nВыбери действие:`, Markup.inlineKeyboard([
+    [Markup.button.callback('📋 Мои задания', 'my_tasks')],
+    [Markup.button.callback('➕ Добавить канал', 'add_target')]
+  ]));
+});
+
+// ДОБАВЛЕНИЕ КАНАЛА В СПИСОК
+bot.action('add_target', async (ctx) => {
+  await ctx.answerCbQuery();
+  ctx.replyWithHTML(`Отправь ссылку на канал, который ты хочешь добавить в свой список (например, <code>https://t.me/my_channel</code>).\n\nБот должен быть в нем администратором.`);
+  userStates[ctx.from.id] = { action: 'add_target_link' };
+});
+
+bot.on('text', async (ctx, next) => {
+  const userId = ctx.from.id;
+  const state = userStates[userId];
+  if (state && state.action === 'add_target_link') {
+    const link = ctx.message.text;
+    if (!link.includes('t.me/')) return ctx.reply('❌ Это не ссылка.');
+    const chatUsername = '@' + link.replace('https://t.me/', '').replace('t.me/', '').split('/')[0];
+    try {
+      const botMember = await ctx.telegram.getChatMember(chatUsername, ctx.botInfo.id);
+      if (!['administrator', 'creator'].includes(botMember.status)) {
+        return ctx.replyWithHTML(`❌ Бот не админ в канале ${chatUsername}.`);
+      }
+      const chatInfo = await ctx.telegram.getChat(chatUsername);
+      const title = chatInfo.title || chatUsername;
+      await pool.query('INSERT INTO targets (owner_id, link, title, type) VALUES ($1, $2, $3, $4)', [userId, link, title, 'sub']);
+      delete userStates[userId];
+      return ctx.replyWithHTML(`✅ Канал <b>${title}</b> добавлен в список! Теперь при создании задания ты сможешь выбрать его.`);
+    } catch (e) {
+      return ctx.replyWithHTML(`❌ Ошибка: ${e.message}`);
+    }
+  }
+  return next();
 });
 
 bot.action('my_tasks', async (ctx) => {
   await ctx.answerCbQuery();
   const res = await pool.query("SELECT * FROM tasks WHERE creator_id = $1 ORDER BY id DESC LIMIT 5", [ctx.from.id]);
   if (res.rows.length === 0) return ctx.replyWithHTML('У тебя пока нет созданных заданий.');
-
   for (const task of res.rows) {
     const statusEmoji = task.status === 'active' ? '🟢 Активно' : '🔴 Завершено';
     await ctx.replyWithHTML(`<b>📋 Задание ID: ${task.id}</b>\n\n🔗 Ссылка: ${task.link}\n💰 Цена: <code>${task.price} GOLD</code>\n📊 Выполнено: ${task.current_completions} из ${task.max_completions}\nСтатус: ${statusEmoji}`, Markup.inlineKeyboard([[Markup.button.callback(`⚙️ Управлять`, `manage_${task.id}`)]]));
