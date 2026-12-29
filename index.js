@@ -1,4 +1,4 @@
-Юconst { Telegraf, Markup } = require('telegraf');
+const { Telegraf, Markup } = require('telegraf');
 const http = require('http');
 const { Pool } = require('pg');
 
@@ -1109,7 +1109,6 @@ bot.on('text', async (ctx, next) => {
   const state = userStates[userId];
   if (!state) return next();
 
-  // 1. Админ: ручная проверка подписки
   if (state.action === 'admin_check_sub') {
     const parts = messageText.split(/\s+/);
     if (parts.length !== 2 || !/^\d+$/.test(parts[1])) {
@@ -1134,7 +1133,6 @@ bot.on('text', async (ctx, next) => {
     return;
   }
 
-  // 2. Добавление канала в список сохранённых
   if (state.action === 'add_target_link') {
     const normalized = normalizeLink(messageText);
     const chatUsername = extractChatUsername(normalized);
@@ -1160,7 +1158,6 @@ bot.on('text', async (ctx, next) => {
     }
   }
 
-  // 3. Пополнение выполнений у существующего задания
   if (state.action === 'add_balance') {
     const addComp = Number(messageText);
     if (!Number.isInteger(addComp) || addComp < 1) {
@@ -1219,7 +1216,6 @@ bot.on('text', async (ctx, next) => {
     }
   }
 
-  // 4. Создание задания: шаг 1 — ссылка
   if (state.action === 'creating' && !state.link) {
     const normalized = normalizeLink(messageText);
     if (!normalized.includes('t.me/')) {
@@ -1249,7 +1245,6 @@ bot.on('text', async (ctx, next) => {
     return ctx.replyWithHTML(`Сколько GOLD за 1 выполнение? (Минимум <b>${state.minPrice}</b>):`);
   }
 
-  // 5. Создание задания: шаг 2 — цена
   if (state.action === 'creating' && state.link && !state.price) {
     const price = Number(messageText);
     if (!Number.isInteger(price) || price < state.minPrice) {
@@ -1259,7 +1254,6 @@ bot.on('text', async (ctx, next) => {
     return ctx.replyWithHTML(`Сколько человек должно выполнить? (Минимум <b>10</b>):`);
   }
 
-  // 6. Создание задания: шаг 3 — количество и списание в транзакции
   if (state.action === 'creating' && state.price) {
     const maxComp = Number(messageText);
     if (!Number.isInteger(maxComp) || maxComp < 10) {
