@@ -1,4 +1,4 @@
-const { Telegraf, Markup } = require('telegraf');
+Юconst { Telegraf, Markup } = require('telegraf');
 const http = require('http');
 const { Pool } = require('pg');
 
@@ -50,6 +50,13 @@ const STAR_PACKAGES = {
   '4.5m': { points: 4500000, stars: 2499 }
 };
 
+// БОНУСЫ
+const WELCOME_BONUS_LIMIT = 500;
+const WELCOME_BONUS_AMOUNT = 15000;
+const DAILY_BONUS_AMOUNT = 500;
+const CREATE_BONUS_AMOUNT = 1000;
+const AD_REWARD = 2000;
+
 const bot = new Telegraf(BOT_TOKEN);
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -64,7 +71,7 @@ const pool = new Pool({
 const userMenu = Markup.keyboard([
   ['💰 Заработать', '📢 Рекламировать'],
   ['🎬 Смотреть рекламу', '🛒 Магазин'],
-  ['👤 Мой кабинет', '📊 Статистика'],
+  ['👤 Мой кабинет'],
   ['👥 Рефералы', '🔗 Ссылки'],
   ['ℹ️ Инструкция']
 ]).resize();
@@ -98,12 +105,10 @@ function normalizeLink(raw) {
 function extractChatUsername(link) {
   const raw = String(link || '').trim();
   if (!raw) return null;
-
   if (raw.startsWith('@')) {
     const clean = raw.slice(1).split(/[/?#]/)[0].trim();
     return /^[A-Za-z0-9_]{4,}$/.test(clean) ? `@${clean}` : null;
   }
-
   let path = '';
   try {
     const url = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
@@ -114,7 +119,6 @@ function extractChatUsername(link) {
   } catch (e) {
     return null;
   }
-
   const firstSegment = path.split('/')[0].trim();
   if (!firstSegment || firstSegment.startsWith('+') || firstSegment === 'joinchat' || firstSegment === 'c') {
     return null;
@@ -240,7 +244,6 @@ async function checkUnsubscribes() {
     for (const row of res.rows) {
       const chatUsername = extractChatUsername(row.link);
       if (!chatUsername) continue;
-
       try {
         const chatMember = await bot.telegram.getChatMember(chatUsername, Number(row.user_id));
         if (['left', 'kicked'].includes(chatMember.status)) {
@@ -286,7 +289,7 @@ async function checkUnsubscribes() {
 }
 
 // ==========================================
-// УВЕДОМЛЕНИЯ НЕАКТИВНЫМ (РАЗ В 24 ЧАСА)
+// УВЕДОМЛЕНИЯ НЕАКТИВНЫМ
 // ==========================================
 async function sendReengagementNotifications() {
   console.log('🔔 Рассылка уведомлений неактивным...');
@@ -307,8 +310,8 @@ async function sendReengagementNotifications() {
         await bot.telegram.sendMessage(
           user.id,
           `👋 <b>Ты давно не заходил!</b>\n\n` +
-          `🎁 Зайди в бота и получи <b>2 000 GOLD</b> просто за возвращение.\n` +
-          `📢 Или создай задание и получи ещё <b>5 000 GOLD</b>!`,
+          `🎁 Зайди в бота и получи <b>${DAILY_BONUS_AMOUNT.toLocaleString()} GOLD</b> просто за возвращение.\n` +
+          `📢 Или создай задание и получи ещё <b>${CREATE_BONUS_AMOUNT.toLocaleString()} GOLD</b>!`,
           {
             parse_mode: 'HTML',
             ...Markup.inlineKeyboard([
@@ -318,9 +321,7 @@ async function sendReengagementNotifications() {
           }
         );
         await pool.query('UPDATE users SET last_notification_sent = $1 WHERE id = $2', [now, user.id]);
-      } catch (e) {
-        // Если пользователь заблокировал бота — игнорируем
-      }
+      } catch (e) {}
     }
   } catch (err) {
     console.error('Ошибка рассылки уведомлений:', err);
@@ -356,26 +357,26 @@ bot.start(async (ctx) => {
 
     const userCount = await pool.query('SELECT COUNT(*) FROM users');
     const totalUsers = Number(userCount.rows[0].count);
-    if (totalUsers <= 1000) {
-      await updatePoints(userId, 50000);
+    if (totalUsers <= WELCOME_BONUS_LIMIT) {
+      await updatePoints(userId, WELCOME_BONUS_AMOUNT);
       await pool.query('UPDATE users SET welcome_bonus_received = TRUE WHERE id = $1', [userId]);
       await pool.query(
         "INSERT INTO user_history (user_id, action_type, amount) VALUES ($1, 'welcome_bonus', $2)",
-        [userId, 50000]
+        [userId, WELCOME_BONUS_AMOUNT]
       );
-      bonusText = `\n🎁 <b>Тебе начислен приветственный бонус: 50 000 GOLD!</b>\n`;
+      bonusText = `\n🎁 <b>Тебе начислен приветственный бонус: ${WELCOME_BONUS_AMOUNT.toLocaleString()} GOLD!</b>\n`;
     }
   } else if (!userExists.rows[0].welcome_bonus_received) {
     const userCount = await pool.query('SELECT COUNT(*) FROM users');
     const totalUsers = Number(userCount.rows[0].count);
-    if (totalUsers <= 1000) {
-      await updatePoints(userId, 50000);
+    if (totalUsers <= WELCOME_BONUS_LIMIT) {
+      await updatePoints(userId, WELCOME_BONUS_AMOUNT);
       await pool.query('UPDATE users SET welcome_bonus_received = TRUE WHERE id = $1', [userId]);
       await pool.query(
         "INSERT INTO user_history (user_id, action_type, amount) VALUES ($1, 'welcome_bonus', $2)",
-        [userId, 50000]
+        [userId, WELCOME_BONUS_AMOUNT]
       );
-      bonusText = `\n🎁 <b>Тебе начислен приветственный бонус: 50 000 GOLD!</b>\n`;
+      bonusText = `\n🎁 <b>Тебе начислен приветственный бонус: ${WELCOME_BONUS_AMOUNT.toLocaleString()} GOLD!</b>\n`;
     }
   }
 
@@ -397,7 +398,7 @@ bot.start(async (ctx) => {
 });
 
 // ==========================================
-// БОНУС ЗА ВОЗВРАЩЕНИЕ (РАЗ В СУТКИ)
+// БОНУС ЗА ВОЗВРАЩЕНИЕ (500 GOLD, РАЗ В СУТКИ)
 // ==========================================
 bot.action('daily_bonus', async (ctx) => {
   const userId = ctx.from.id;
@@ -414,14 +415,14 @@ bot.action('daily_bonus', async (ctx) => {
       await client.query('ROLLBACK');
       return ctx.answerCbQuery('⏳ Бонус уже получен. Заходи завтра!', { show_alert: true });
     }
-    await updatePoints(userId, 2000, client);
+    await updatePoints(userId, DAILY_BONUS_AMOUNT, client);
     await client.query('UPDATE users SET last_daily_bonus = $1, last_action_time = $1 WHERE id = $2', [now, userId]);
     await client.query(
       "INSERT INTO user_history (user_id, action_type, amount) VALUES ($1, 'daily_bonus', $2)",
-      [userId, 2000]
+      [userId, DAILY_BONUS_AMOUNT]
     );
     await client.query('COMMIT');
-    await ctx.answerCbQuery('✅ +2 000 GOLD начислено!');
+    await ctx.answerCbQuery(`✅ +${DAILY_BONUS_AMOUNT.toLocaleString()} GOLD начислено!`);
   } catch (e) {
     await client.query('ROLLBACK');
     await ctx.answerCbQuery('⚠️ Ошибка начисления бонуса.');
@@ -457,7 +458,7 @@ bot.hears('🔗 Ссылки', async (ctx) => {
 
 bot.hears('ℹ️ Инструкция', async (ctx) => {
   const text =
-    `<b>📚 Инструкция по работе с ботом PR GOLD</b>\n\n` +
+    `<b>📚 Инструкция по работе с ботом PR GRAM GOLD</b>\n\n` +
     `💎 <b>1. Что такое GOLD?</b>\nGOLD — это внутренняя валюта бота. Она нужна для создания заданий и заработка.\n\n` +
     `💰 <b>2. Как заработать GOLD?</b>\n• Выполняй задания в разделе «Заработать».\n• Смотри рекламу.\n• Приглашай друзей.\n\n` +
     `📢 <b>3. Как создать задание?</b>\nНажми «Рекламировать», выбери тип, отправь ссылку и укажи цену. Бот сам проверит подписку. Убедись, что бот админ в твоем канале!\n\n` +
@@ -467,9 +468,10 @@ bot.hears('ℹ️ Инструкция', async (ctx) => {
 });
 
 // ==========================================
-// СТАТИСТИКА
+// СТАТИСТИКА (ТОЛЬКО АДМИН)
 // ==========================================
 bot.hears('📊 Статистика', async (ctx) => {
+  if (ctx.from.id !== MY_ID) return;
   const [users, tasksActive, tasksDone, totalGOLD] = await Promise.all([
     pool.query('SELECT COUNT(*) FROM users'),
     pool.query("SELECT COUNT(*) FROM tasks WHERE status = 'active' AND current_completions < max_completions"),
@@ -607,7 +609,6 @@ async function handleWatchAd(ctx) {
       await ctx.replyWithHTML(data.text_html, { protect_content: true, ...(keyboard || {}) });
     }
 
-    const AD_REWARD = 2000;
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -805,7 +806,7 @@ bot.action(/^use_target_(\d+)$/, async (ctx) => {
 });
 
 // ==========================================
-// ПРОВЕРКА ВЫПОЛНЕНИЯ ЗАДАНИЯ (ТРАНЗАКЦИЯ)
+// ПРОВЕРКА ВЫПОЛНЕНИЯ ЗАДАНИЯ
 // ==========================================
 bot.action(/^check_(\d+)$/, async (ctx) => {
   const taskId = Number(ctx.match[1]);
@@ -1296,7 +1297,7 @@ bot.on('text', async (ctx, next) => {
 
       let createBonus = 0;
       if (lastCreateBonus <= dayAgo) {
-        createBonus = 5000;
+        createBonus = CREATE_BONUS_AMOUNT;
         await updatePoints(userId, createBonus, client);
         await client.query('UPDATE users SET last_create_bonus = $1 WHERE id = $2', [now, userId]);
         await client.query(
@@ -1310,7 +1311,7 @@ bot.on('text', async (ctx, next) => {
 
       let responseText = `✅ <b>Задание создано!</b>\nСписано <code>${totalCost.toLocaleString()} GOLD</code>.`;
       if (createBonus > 0) {
-        responseText += `\n🎁 <b>Бонус за создание задания: +5 000 GOLD!</b>`;
+        responseText += `\n🎁 <b>Бонус за создание задания: +${CREATE_BONUS_AMOUNT.toLocaleString()} GOLD!</b>`;
       }
       return ctx.replyWithHTML(responseText, getMenu(userId));
     } catch (e) {
