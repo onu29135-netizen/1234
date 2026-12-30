@@ -1,4 +1,4 @@
-Юconst { Telegraf, Markup } = require('telegraf');
+const { Telegraf, Markup } = require('telegraf');
 const http = require('http');
 const { Pool } = require('pg');
 
